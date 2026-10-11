@@ -1,6 +1,6 @@
 {
   "appId": "com.college.cms",
-  "appName": "CMS",
+  "appName": "VITS",
   "webDir": "dist",
   "android": {
     "fullscreen": true
