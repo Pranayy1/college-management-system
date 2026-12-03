@@ -184,19 +184,19 @@ const Login = () => {
                         {/* Email Address */}
                         <div className="space-y-1.5">
                             <label className="block text-xs font-bold uppercase text-slate-500 dark:text-slate-400 px-1">
-                                Email Address
+                                Email Address / Enrollment Number
                             </label>
                             <div className="relative group">
                                 <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 group-focus-within:text-indigo-500 transition-colors">
                                     <Mail size={18} />
                                 </div>
                                 <input
-                                    type="email"
+                                    type="text"
                                     required
                                     value={email}
                                     onChange={(e) => setEmail(e.target.value)}
                                     className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-sm font-medium text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all"
-                                    placeholder="name@college.edu"
+                                    placeholder="name@college.edu / 0302CS..."
                                 />
                             </div>
                         </div>

@@ -48,19 +48,22 @@ exports.login = async (req, res) => {
             }
         }
 
-        // Check students
-        if (!user) {
-            const { rows: studentRows } = await db.query(
-                "SELECT * FROM students WHERE emailid = $1",
-                [email]
-            );
+        // Check students (Email OR Roll Number)
+if (!user) {
+    const { rows: studentRows } = await db.query(
+        `SELECT * FROM students
+         WHERE LOWER(emailid) = LOWER($1)
+            OR UPPER(TRIM(rollnumber)) = UPPER(TRIM($1))
+         LIMIT 1`,
+        [email.trim()]
+    );
 
-            if (studentRows.length > 0) {
-                user = studentRows[0];
-                role = "student";
-                table = "students";
-            }
-        }
+    if (studentRows.length > 0) {
+        user = studentRows[0];
+        role = "student";
+        table = "students";
+    }
+}
 
         // No user found
         if (!user) {
