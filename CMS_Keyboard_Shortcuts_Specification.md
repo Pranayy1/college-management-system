@@ -3,7 +3,7 @@
 **Project:** College Management System (CMS)\
 **Target:** Web application only (initial release)\
 **Audience:** Admin and Faculty accounts\
-**Status:** Proposed shortcut specification --- not yet implemented\
+**Status:** Proposed specification --- not yet implemented\
 **Last updated:** 5 December 2026
 
 ------------------------------------------------------------------------
@@ -17,7 +17,8 @@ the keyboard, with an Excel-like workflow.
 
 ### In scope
 
--   Attendance entry
+-   Attendance entry, including Present, Absent, Late, On Duty and
+    Holiday
 -   Marks entry
 -   Student and faculty forms
 -   Fee management and payment verification
@@ -33,7 +34,7 @@ the keyboard, with an Excel-like workflow.
   Web application                     Included
 
   Electron desktop application        Not included in the first
-                                      implementation; the design should
+                                      implementation; design should
                                       remain reusable
 
   Android application                 Excluded
@@ -53,26 +54,21 @@ the keyboard, with an Excel-like workflow.
   Mobile-sized screens                Shortcut Help panel hidden
   -----------------------------------------------------------------------
 
-The panel must be hidden on mobile-sized screens. This is a visibility
-rule for the help panel, not a claim that every keyboard shortcut is
-useful on touch devices.
-
 ------------------------------------------------------------------------
 
-## 2. Shortcut behaviour and safety rules
+## 2. Shared behaviour and safety rules
 
 1.  Shortcuts must respect the signed-in user's existing role and
     permissions. Hiding a shortcut or panel is not a substitute for
     backend authorization.
 2.  Grid navigation keys are active only while a supported data-entry
     grid has keyboard focus or Data-entry Mode is active.
-3.  Single-letter shortcuts such as `P`, `A`, `L`, `O`, `V`, and `R`
-    must not trigger while the user is typing in a text field, textarea,
-    search box, content-editable area, or another normal form control.
-4.  `Enter` in a grid moves to the next student in the same column.
-    `Shift + Enter` moves to the previous student. In a normal form,
-    Enter keeps its normal form behaviour unless a specific form action
-    is documented.
+3.  Single-letter shortcuts must not trigger while the user is typing in
+    a text field, textarea, search box, content-editable area, or
+    another normal form control.
+4.  `Enter` in a grid commits the current cell and moves to the next
+    student in the same column. `Shift + Enter` moves to the previous
+    student.
 5.  `Tab` and `Shift + Tab` follow the normal accessible focus order. In
     a grid, they may move between editable cells.
 6.  `Esc` cancels the current cell edit or closes the active
@@ -82,7 +78,8 @@ useful on touch devices.
     active. It must not interfere with browser save behaviour elsewhere.
 8.  Browser/system shortcuts such as `Alt + Left`, `Alt + Right`,
     `Ctrl + F`, `Ctrl + A`, `Ctrl + C`, and `Ctrl + V` should not be
-    globally overridden.
+    globally overridden. Clipboard shortcuts may be handled only while a
+    supported grid has focus.
 9.  Every save must show a clear success or failure result. A failed
     save must not be presented as successful.
 10. Bulk actions such as fill-down, paste, approve, reject, and delete
@@ -102,8 +99,7 @@ These are shared by supported data-entry pages.
                                                   desktop web screens; do
                                                   not override
                                                   browser/system
-                                                  behaviour if it cannot
-                                                  be safely intercepted
+                                                  behaviour if unsafe
 
   `F2`                    Toggle Data-entry Mode  Activates
                                                   keyboard-first
@@ -148,13 +144,11 @@ These are shared by supported data-entry pages.
                           editable cell in the    
                           current row             
 
-  `Ctrl + Home`           Move to the first cell  Grid focus only; do not
-                          in the grid             intercept outside the
-                                                  grid
+  `Ctrl + Home`           Move to the first cell  Grid focus only
+                          in the grid             
 
-  `Ctrl + End`            Move to the last cell   Grid focus only; do not
-                          in the grid             intercept outside the
-                                                  grid
+  `Ctrl + End`            Move to the last cell   Grid focus only
+                          in the grid             
 
   `Page Up`               Move up by one visible  Grid focus only
                           grid page               
@@ -162,16 +156,16 @@ These are shared by supported data-entry pages.
   `Page Down`             Move down by one        Grid focus only
                           visible grid page       
 
-  `Delete`                Clear the selected      Confirm or support undo
-                          editable cell/value     where appropriate
+  `Delete`                Clear the selected      Must distinguish
+                          editable cell/value     clearing from deleting
+                                                  a database record
 
-  `Ctrl + D`              Fill the selected value Only in supported
-                          down into the selected  grids; validate every
-                          range                   target cell
+  `Ctrl + D`              Fill the selected value Supported grids only;
+                          down into the selected  validate every target
+                          range                   cell
 
-  `Ctrl + Enter`          Submit the active form  Only where the form
-                                                  explicitly supports
-                                                  this action
+  `Ctrl + Enter`          Submit the active form  Only where explicitly
+                                                  supported
   -----------------------------------------------------------------------
 
 **Navigation convention:** `Enter` moves vertically to the next student
@@ -181,35 +175,56 @@ and marks grids.
 
 ------------------------------------------------------------------------
 
-## 4. Attendance shortcuts
+## 4. Attendance shortcuts and status indicators
 
 Available to Admin and Faculty users who have permission to manage
 attendance.
 
+### Attendance status shortcuts
+
+  -----------------------------------------------------------------------
+  Shortcut                Status                  Meaning
+  ----------------------- ----------------------- -----------------------
+  `P`                     Present                 Student attended
+
+  `A`                     Absent                  Student did not attend
+
+  `L`                     Late                    Student arrived late
+
+  `O`                     On Duty                 Student is recorded as
+                                                  on duty
+
+  `H`                     Holiday                 The day/session is
+                                                  marked as a holiday,
+                                                  subject to attendance
+                                                  rules
+  -----------------------------------------------------------------------
+
+### Attendance navigation and actions
+
   -----------------------------------------------------------------------
   Shortcut                Action                  Notes
   ----------------------- ----------------------- -----------------------
-  `A`                     Mark selected student   Only when an attendance
-                          Absent                  cell/grid is active
+  `P`                     Mark selected student   Attendance grid must be
+                          Present                 active
 
-  `H`                     Mark selected student   Only if Holiday is a
-                          Holiday                 supported attendance
-                                                  status for that context
+  `A`                     Mark selected student   Attendance grid must be
+                          Absent                  active
 
-  `L`                     Mark selected student   Only if Late is
-                          Late                    supported by the CMS
-                                                  attendance model
+  `L`                     Mark selected student   Attendance grid must be
+                          Late                    active
 
-  `O`                     Mark selected student   Only if On Duty is
-                          On Duty                 supported by the CMS
-                                                  attendance model
+  `O`                     Mark selected student   Attendance grid must be
+                          On Duty                 active
 
-  `P`                     Mark selected student   Only when an attendance
-                          Present                 cell/grid is active
+  `H`                     Mark selected student   Attendance grid must be
+                          Holiday                 active; apply according
+                                                  to the selected
+                                                  date/session rules
 
-  `Space`                 Toggle Present / Absent Only if the current
-                                                  status is one of those
-                                                  two states
+  `Space`                 Toggle Present / Absent Only when current
+                                                  status is Present or
+                                                  Absent
 
   `Enter`                 Apply current value and Same column
                           move to the next        
@@ -227,10 +242,54 @@ attendance.
                                                   save/API workflow
   -----------------------------------------------------------------------
 
-**Status note:** `P` and `A` are the core proposed statuses. `L`, `O`,
-and `H` must be enabled only if those statuses already exist or are
-formally added to the CMS attendance rules. Do not silently create new
-database statuses just to support a shortcut.
+### Attendance page status capsule
+
+The Attendance page must display a compact, clearly visible **keyboard
+status legend/capsule** near the attendance grid. It should explain the
+one-letter status keys, for example:
+
+`P = Present` · `A = Absent` · `L = Late` · `O = On Duty` ·
+`H = Holiday`
+
+Requirements:
+
+-   The capsule is visible on the Attendance page for users who can
+    manage attendance.
+-   It should be compact and visually distinct without taking
+    significant space from the student list.
+-   It must show only statuses supported in the current attendance
+    context.
+-   It should make clear that the letters are keyboard shortcuts and
+    work when the attendance grid is active.
+-   It must not imply that pressing `H` changes the entire date to a
+    holiday if the intended operation is only a selected-cell action.
+    The exact holiday scope must follow the finalized attendance data
+    model.
+-   The capsule is an explanatory legend; it does not replace the
+    separate Shortcut Help panel.
+
+### Attendance data model and business rules
+
+Late, On Duty and Holiday are new requirements and are not part of the
+current CMS attendance functionality. They must be added deliberately
+rather than treated as frontend-only labels.
+
+Before implementation, define:
+
+-   The canonical stored values for all attendance statuses.
+-   Whether Holiday is a per-student status or a date/session-level
+    condition. A holiday usually applies to the whole
+    class/date/session, so the data model should avoid recording
+    contradictory individual attendance on a holiday.
+-   Whether On Duty and Late count as present for attendance percentage
+    calculations.
+-   How existing attendance reports, summaries, filters, exports and
+    imports display these new statuses.
+-   How old attendance records remain compatible after the schema
+    change.
+
+The same status definitions must be used by the UI, API validation,
+database constraints, reports and import/export logic.
 
 ------------------------------------------------------------------------
 
@@ -281,12 +340,12 @@ edit marks.
                           edit                    unsaved cells
   -----------------------------------------------------------------------
 
-**Validation requirements:**
+### Marks validation
 
 -   Marks must not exceed the maximum marks configured for the
     assessment.
--   Negative marks must be rejected unless the assessment rules
-    explicitly permit them.
+-   Negative marks must be rejected unless assessment rules explicitly
+    permit them.
 -   A blank mark must remain distinct from `0`.
 -   Invalid cells must be identified clearly and must not be silently
     saved.
@@ -295,8 +354,7 @@ edit marks.
 
 ## 6. Student management shortcuts
 
-Available according to the user's existing student-management
-permissions. These actions apply to the web application.
+Available according to existing student-management permissions.
 
   -----------------------------------------------------------------------
   Shortcut                Action                  Notes
@@ -327,9 +385,8 @@ permissions. These actions apply to the web application.
                           close form              unsaved changes
   -----------------------------------------------------------------------
 
-Suggested field order should follow the actual CMS form, not a
-hard-coded assumption. The form should retain its existing validation
-and required-field rules.
+The field order must follow the actual CMS form and preserve its
+existing validation rules.
 
 ------------------------------------------------------------------------
 
@@ -398,10 +455,9 @@ operations.
                           / cancel current edit   
   -----------------------------------------------------------------------
 
-**Safety note:** Approval and rejection must use the existing
-payment-verification backend workflow. A keyboard shortcut must never
-bypass UTR checks, duplicate checks, role checks, audit records, or
-confirmation requirements.
+Approval and rejection must use the existing backend workflow. Shortcuts
+must never bypass UTR checks, duplicate checks, role checks, audit
+records or confirmation requirements.
 
 ------------------------------------------------------------------------
 
@@ -440,9 +496,8 @@ relevant operation.
                           operation               operation
   -----------------------------------------------------------------------
 
-Clipboard support should be limited to supported data grids. Pasted
-spreadsheet data must be validated and previewed before it is committed
-to the database.
+Clipboard support is limited to supported data grids. Pasted spreadsheet
+data must be validated and previewed before database commit.
 
 ------------------------------------------------------------------------
 
@@ -456,56 +511,50 @@ Faculty accounts on the web application.
 -   Show the panel entry point only to Admin and Faculty roles.
 -   Hide the panel entry point on mobile-sized screens.
 -   Do not show it to Student accounts.
--   The panel must not grant permissions; it only documents shortcuts
-    the current user is authorized to use.
--   The panel should be available from a clearly labelled **Shortcut
-    Help** control in the desktop web interface.
+-   The panel documents shortcuts; it does not grant permissions.
+-   Place a clearly labelled **Shortcut Help** control in the desktop
+    web interface.
 
 ### Panel contents and layout
 
 1.  Panel title: **Keyboard Shortcuts**
-2.  A minimal search input with placeholder: `Search shortcuts...`
-3.  A list of shortcuts sorted alphabetically by their **action name**
+2.  Minimal search input with placeholder: `Search shortcuts...`
+3.  List shortcuts sorted alphabetically by their **action name**
     (A--Z), not by key combination.
-4.  Each result should show:
+4.  Each result shows:
     -   Action name
     -   Shortcut key combination
     -   Module/category
     -   Short contextual note where necessary
-5.  Search should match action names, shortcut keys, and module names.
-6.  Search results should update as the user types.
-7.  Show a concise "No shortcuts found" message when there are no
-    matches.
-8.  The panel must be keyboard accessible. Users should be able to focus
-    the search field, move through results, and close the panel without
-    a mouse.
-9.  The list should reflect the shortcuts available to the signed-in
-    role and current page/context. Unavailable actions should not be
-    presented as usable.
+5.  Search matches action names, shortcut keys and module names.
+6.  Search results update as the user types.
+7.  Show `No shortcuts found` when there are no matches.
+8.  The panel is keyboard accessible: users can focus search, navigate
+    results and close the panel without a mouse.
+9.  The list reflects shortcuts available to the signed-in role and
+    current page/context. Unavailable actions must not be presented as
+    usable.
+10. The panel's A--Z ordering must be generated from the same shortcut
+    registry used by the keyboard event handler.
 
 ### Alphabetical ordering example
 
-The final panel should sort by action label, for example:
-
--   Add new faculty record --- `Alt + N`
--   Add new student --- `Alt + N`
--   Approve selected payment --- `V`
--   Cancel current edit --- `Esc`
+-   Add a new faculty record --- `Alt + N`
+-   Add a new student --- `Alt + N`
+-   Approve the selected payment --- `V`
+-   Cancel the current edit --- `Esc`
 -   Copy selected grid cells --- `Ctrl + C`
--   Delete selected faculty record --- `Alt + D`
--   Delete selected student --- `Alt + D`
 -   Enter Data-entry Mode --- `F2`
--   Export Data --- `Alt + X`
 -   Fill selected value down --- `Ctrl + D`
 -   Import Data --- `Alt + I`
 -   Mark selected student Absent --- `A`
+-   Mark selected student Holiday --- `H`
+-   Mark selected student Late --- `L`
+-   Mark selected student On Duty --- `O`
 -   Mark selected student Present --- `P`
 -   Open Fee Management --- `Alt + F`
 -   Open Payment Verification --- `Alt + P`
 -   Save current data-entry form/grid --- `Ctrl + S`
-
-The complete panel list must be generated from the finalized shortcut
-registry so its contents do not drift from the actual implementation.
 
 ------------------------------------------------------------------------
 
@@ -515,34 +564,44 @@ registry so its contents do not drift from the actual implementation.
   Phase                   Work                    Priority
   ----------------------- ----------------------- -----------------------
   1                       Finalize shortcut       Required first
-                          registry and            
-                          role/context rules      
+                          registry, role/context  
+                          rules and attendance    
+                          status semantics        
 
-  2                       Build Shortcut Help     High
-                          panel with A--Z sorting 
-                          and search              
+  2                       Add database/API        High
+                          support for Late, On    
+                          Duty and Holiday,       
+                          including reporting and 
+                          import/export           
+                          compatibility           
 
-  3                       Build shared grid       High
+  3                       Build Shortcut Help     High
+                          panel with A--Z         
+                          sorting, search and     
+                          responsive visibility   
+
+  4                       Build shared grid       High
                           navigation and          
                           Data-entry Mode         
 
-  4                       Add attendance          High
+  5                       Add attendance          High
+                          shortcuts and status    
+                          capsule                 
+
+  6                       Add marks-entry         High
                           shortcuts               
 
-  5                       Add marks-entry         High
-                          shortcuts               
-
-  6                       Add student and faculty Medium
+  7                       Add student and faculty Medium
                           form shortcuts          
 
-  7                       Add fee and             Medium
+  8                       Add fee and             Medium
                           payment-verification    
                           shortcuts               
 
-  8                       Add import/export and   Later
+  9                       Add import/export and   Later
                           clipboard grid support  
 
-  9                       Test browser conflicts, Required
+  10                      Test browser conflicts, Required
                           permissions,            
                           accessibility,          
                           validation and save     
@@ -553,25 +612,23 @@ registry so its contents do not drift from the actual implementation.
 
 ## 12. Decisions to confirm before implementation
 
-This document is a proposed specification, not a record of implemented
-functionality. Before coding, confirm:
+The following are implementation details to verify against the current
+codebase:
 
--   Whether the attendance model supports Late, On Duty, and Holiday
-    statuses. Until confirmed, only Present and Absent should be treated
-    as guaranteed shortcuts.
--   Whether the marks pages use a grid with multiple assessment columns
-    or separate forms.
--   Which exact roles can create, edit, or delete student/faculty
-    records in the current authorization model.
--   Whether the current fee/payment screens support the proposed
-    keyboard actions.
--   The desktop/mobile breakpoint used by the existing CMS responsive
+-   Confirm the exact attendance schema and decide whether Holiday is a
+    date/session-level state or a per-student attendance status.
+-   Decide whether Late and On Duty count as present in attendance
+    percentage calculations.
+-   Confirm the marks page grid structure and assessment columns.
+-   Confirm exact role permissions for student/faculty management and
+    fee operations.
+-   Confirm the desktop/mobile breakpoint used by the CMS responsive
     layout.
--   Whether `F1` and `F2` can be intercepted safely in the supported
-    browsers. If not, provide the same actions through visible buttons
-    without overriding browser behaviour.
+-   Verify whether `F1` and `F2` can be intercepted safely in supported
+    browsers. If not, provide visible controls without overriding
+    browser behaviour.
 
 **Implementation principle:** Keep shortcut definitions in one reusable
 registry and use that same registry both to handle keyboard events and
-to populate the Shortcut Help panel. This keeps the help panel accurate
-and makes later maintenance easier.
+populate the Shortcut Help panel. Keep attendance status definitions
+consistent across UI, API, database, reports and import/export.
