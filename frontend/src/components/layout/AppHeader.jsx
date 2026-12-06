@@ -3,6 +3,7 @@ import {
     Moon,
     Sun,
     LogOut,
+    Keyboard,
 } from "lucide-react";
 
 const AppHeader = ({
@@ -11,6 +12,8 @@ const AppHeader = ({
                        toggleSidebar,
                        toggleTheme,
                        handleLogout,
+                       onOpenShortcutHelp = null,
+                       dataEntryMode = false,
                    }) => {
     return (
         <header className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30">
@@ -30,7 +33,32 @@ const AppHeader = ({
                     </h1>
                 </div>
 
-                <div className="flex items-center gap-2 sm:gap-4">
+                <div className="flex items-center gap-2 sm:gap-3">
+                    {dataEntryMode && (
+                        <span
+                            role="status"
+                            className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-500/30 text-[11px] font-bold text-indigo-700 dark:text-indigo-300"
+                        >
+                            Data-entry Mode
+                        </span>
+                    )}
+
+                    {onOpenShortcutHelp && (
+                        <button
+                            type="button"
+                            onClick={onOpenShortcutHelp}
+                            className="hidden lg:inline-flex items-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-100/80 dark:bg-slate-800/80 hover:bg-slate-200/80 dark:hover:bg-slate-700/80 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                            title="Shortcut Help (F1)"
+                            aria-label="Shortcut Help"
+                        >
+                            <Keyboard className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                            <span>Shortcut Help</span>
+                            <kbd className="px-1.5 py-0.5 text-[10px] font-mono font-bold rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400">
+                                F1
+                            </kbd>
+                        </button>
+                    )}
+
                     <button
                         type="button"
                         onClick={toggleTheme}
