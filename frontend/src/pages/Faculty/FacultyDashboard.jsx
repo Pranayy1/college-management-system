@@ -84,9 +84,9 @@ const FacultyDashboard = () => {
 
                 {/* METRICS GRID */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
-                    <DashboardCard title="Total Students" value={stats.totalStudents} icon={Users} color="blue" loading={loading} />
-                    <DashboardCard title="Total Faculty" value={stats.totalFaculty} icon={ShieldCheck} color="indigo" loading={loading} />
-                    <DashboardCard title="Total Subjects" value={stats.totalSubjects} icon={BookMarked} color="emerald" loading={loading} />
+                    <DashboardCard title="Total Students" value={stats.totalStudents} icon={Users} color="blue" loading={loading} to="/faculty/attendance-report" />
+                    <DashboardCard title="Total Faculty" value={stats.totalFaculty} icon={ShieldCheck} color="indigo" loading={loading} to="/faculty/profile" />
+                    <DashboardCard title="Total Subjects" value={stats.totalSubjects} icon={BookMarked} color="emerald" loading={loading} to="/faculty/take-attendance" />
                 </div>
 
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8">
@@ -148,16 +148,31 @@ const FacultyDashboard = () => {
 };
 
 /* ================= COMPONENT: DASHBOARD CARD ================= */
-const DashboardCard = ({ title, value, icon: Icon, color, loading }) => {
+const DashboardCard = ({ title, value, icon: Icon, color, loading, to }) => {
     const colorThemes = {
-        blue: "bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400",
-        indigo: "bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400",
-        emerald: "bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+        blue: {
+            icon: "bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400",
+            bubble: "bg-blue-500/[0.08] dark:bg-blue-400/[0.12]",
+            hoverBorder: "hover:border-blue-300 dark:hover:border-blue-500/40"
+        },
+        indigo: {
+            icon: "bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400",
+            bubble: "bg-indigo-500/[0.08] dark:bg-indigo-400/[0.12]",
+            hoverBorder: "hover:border-indigo-300 dark:hover:border-indigo-500/40"
+        },
+        emerald: {
+            icon: "bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+            bubble: "bg-emerald-500/[0.08] dark:bg-emerald-400/[0.12]",
+            hoverBorder: "hover:border-emerald-300 dark:hover:border-emerald-500/40"
+        },
     };
 
-    return (
-        <div className="relative overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all duration-300 group cursor-default">
-            <div className={`absolute -right-6 -top-6 w-24 h-24 rounded-full opacity-10 transition-transform group-hover:scale-150 duration-500 ${colorThemes[color].split(' ')[0]}`}></div>
+    const theme = colorThemes[color] || colorThemes.blue;
+    const cardClass = `block relative overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all duration-300 group ${to ? `${theme.hoverBorder} cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/40` : "cursor-default"}`;
+
+    const content = (
+        <>
+            <div className={`absolute -right-6 -top-6 w-24 h-24 rounded-full transition-transform group-hover:scale-150 duration-500 pointer-events-none ${theme.bubble}`}></div>
             <div className="flex items-center justify-between relative z-10">
                 <div className="space-y-1">
                     <p className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">{title}</p>
@@ -167,12 +182,22 @@ const DashboardCard = ({ title, value, icon: Icon, color, loading }) => {
                         <p className="text-3xl font-black text-slate-900 dark:text-slate-50 tracking-tight">{value}</p>
                     )}
                 </div>
-                <div className={`p-4 rounded-xl ${colorThemes[color]}`}>
+                <div className={`p-4 rounded-xl ${theme.icon}`}>
                     <Icon className="w-6 h-6" />
                 </div>
             </div>
-        </div>
+        </>
     );
+
+    if (to) {
+        return (
+            <Link to={to} className={cardClass}>
+                {content}
+            </Link>
+        );
+    }
+
+    return <div className={cardClass}>{content}</div>;
 };
 
 /* ================= COMPONENT: QUICK ACTION LINK ================= */
