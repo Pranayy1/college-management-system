@@ -1,8 +1,9 @@
-import { useState } from "react";
-import { Eye, EyeOff, UserCircle, Camera, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Eye, EyeOff, Camera, X } from "lucide-react";
 import api from "../../utils/api";
 import { resolveImageUrl } from "../../utils/imageUrl";
 import ConfirmSaveModal from "../../components/modals/ConfirmSaveModal.jsx";
+import ConfirmDeleteModal from "../../components/modals/ConfirmDeleteModal.jsx";
 
 const FacultyProfile = ({ faculty, onClose, onUpdated }) => {
     const BASE_URL = api.defaults.baseURL;
@@ -15,8 +16,9 @@ const FacultyProfile = ({ faculty, onClose, onUpdated }) => {
     const [error, setError] = useState("");
     const [showPassword, setShowPassword] = useState(false);
     const [showSaveModal, setShowSaveModal] = useState(false);
+    const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
 
-    const [form, setForm] = useState({
+    const [initialForm] = useState(() => ({
         facultyid: faculty?.facultyid || "",
         facultyname: faculty?.facultyname || "",
         state: faculty?.state || "",
@@ -30,7 +32,14 @@ const FacultyProfile = ({ faculty, onClose, onUpdated }) => {
         position: faculty?.position || "NOT ASSIGNED",
         joineddate: faculty?.joineddate || today,
         password: ""
-    });
+    }));
+
+    const [form, setForm] = useState(initialForm);
+
+    const isDirty = useMemo(
+        () => JSON.stringify(form) !== JSON.stringify(initialForm) || Boolean(selectedFile),
+        [form, initialForm, selectedFile]
+    );
 
     /* ================= Logic Preservation ================= */
     const handleChange = (e) => {
@@ -38,9 +47,7 @@ const FacultyProfile = ({ faculty, onClose, onUpdated }) => {
         setForm({ ...form, [name]: value });
     };
 
-    const handleSave = async () => {
-        setError("");
-
+    const validateFormFields = useCallback(() => {
         if (
             !form.facultyid ||
             !form.facultyname ||
@@ -54,6 +61,57 @@ const FacultyProfile = ({ faculty, onClose, onUpdated }) => {
             !form.gender
         ) {
             setError("All required fields must be filled.");
+            return false;
+        }
+        return true;
+    }, [form]);
+
+    const requestClose = useCallback(() => {
+        if (isDirty) {
+            setShowDiscardConfirm(true);
+            return;
+        }
+        onClose();
+    }, [isDirty, onClose]);
+
+    const requestSaveConfirm = useCallback(() => {
+        setError("");
+        if (!validateFormFields()) return;
+        setShowSaveModal(true);
+    }, [validateFormFields]);
+
+    useEffect(() => {
+        const handleKeyDown = (event) => {
+            if (event.altKey || event.metaKey) return;
+            const lower = event.key.toLowerCase();
+            if (event.ctrlKey && (lower === "s" || event.key === "Enter")) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!showSaveModal && !showDiscardConfirm) {
+                    requestSaveConfirm();
+                }
+                return;
+            }
+            if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                if (showDiscardConfirm) {
+                    setShowDiscardConfirm(false);
+                } else if (showSaveModal) {
+                    setShowSaveModal(false);
+                } else {
+                    requestClose();
+                }
+            }
+        };
+        window.addEventListener("keydown", handleKeyDown, true);
+        return () => window.removeEventListener("keydown", handleKeyDown, true);
+    }, [showSaveModal, showDiscardConfirm, requestSaveConfirm, requestClose]);
+
+    const handleSave = async () => {
+        setError("");
+
+        if (!validateFormFields()) {
             return;
         }
 
@@ -115,7 +173,7 @@ const FacultyProfile = ({ faculty, onClose, onUpdated }) => {
         <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
             <div
                 className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm transition-opacity"
-                onClick={onClose}
+                onClick={requestClose}
             />
 
             <div className="relative bg-white dark:bg-slate-900 w-full max-w-5xl rounded-[2rem] shadow-2xl z-10 overflow-hidden border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-300">
@@ -126,7 +184,7 @@ const FacultyProfile = ({ faculty, onClose, onUpdated }) => {
                         {isNew ? "Add Faculty" : "Edit Faculty"}
                     </h3>
                     <button
-                        onClick={onClose}
+                        onClick={requestClose}
                         className="p-2 text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded-xl transition-all"
                     >
                         <X size={20} />
@@ -205,13 +263,13 @@ const FacultyProfile = ({ faculty, onClose, onUpdated }) => {
                 {/* Footer Actions */}
                 <div className="px-8 py-6 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex flex-col sm:flex-row justify-end gap-3 transition-colors">
                     <button
-                        onClick={onClose}
+                        onClick={requestClose}
                         className="w-full sm:w-auto px-4 py-2 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-md text-sm hover:bg-gray-300 transition-all"
                     >
                         Cancel
                     </button>
                     <button
-                        onClick={() => setShowSaveModal(true)}
+                        onClick={requestSaveConfirm}
                         className="w-full sm:w-auto px-6 py-2 bg-indigo-600 text-white rounded-md text-sm shadow-lg shadow-indigo-500/30 hover:bg-indigo-700 transition-all active:scale-95"
                     >
                         {isNew ? "Create Faculty" : "Save Changes"}
@@ -232,6 +290,17 @@ const FacultyProfile = ({ faculty, onClose, onUpdated }) => {
                 onConfirm={async () => {
                     await handleSave();
                     setShowSaveModal(false);
+                }}
+            />
+
+            <ConfirmDeleteModal
+                show={showDiscardConfirm}
+                title="Discard Unsaved Changes?"
+                message="You have unsaved changes in this faculty form. Are you sure you want to discard them?"
+                onCancel={() => setShowDiscardConfirm(false)}
+                onConfirm={() => {
+                    setShowDiscardConfirm(false);
+                    onClose();
                 }}
             />
         </div>

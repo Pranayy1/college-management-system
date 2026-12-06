@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useOutletContext } from "react-router-dom";
 import api from "../../utils/api";
 import { resolveImageUrl } from "../../utils/imageUrl";
 import StudentProfile from "./StudentProfile";
@@ -29,6 +30,7 @@ const Students = () => {
     const [courseFilter, setCourseFilter] = useState("");
 
     const [selectedStudent, setSelectedStudent] = useState(null);
+    const [selectedStudentId, setSelectedStudentId] = useState(null);
     const [isNew, setIsNew] = useState(false);
 
     const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -130,6 +132,58 @@ const Students = () => {
 
         return matchesSearch && matchesStatus && matchesCourse;
     });
+
+    const outletContext = useOutletContext();
+    const registerShortcutActions = outletContext?.registerShortcutActions;
+    const isAnyModalOpen = selectedStudent !== null || showDeleteModal || showImportModal;
+
+    useEffect(() => {
+        if (!registerShortcutActions) return undefined;
+        registerShortcutActions({
+            "student-add": () => {
+                if (isAnyModalOpen) return;
+                setIsNew(true);
+                setSelectedStudent({});
+            },
+            "student-edit": () => {
+                if (isAnyModalOpen || !selectedStudentId) return;
+                const target = filteredStudents.find((s) => s.sr_no === selectedStudentId);
+                if (target) {
+                    setIsNew(false);
+                    setSelectedStudent(target);
+                }
+            },
+            "student-delete": () => {
+                if (isAnyModalOpen || !selectedStudentId) return;
+                const target = filteredStudents.find((s) => s.sr_no === selectedStudentId);
+                if (target) {
+                    setStudentToDelete(target.sr_no);
+                    setShowDeleteModal(true);
+                }
+            },
+            "open-import-data": () => {
+                if (isAnyModalOpen) return;
+                setShowImportModal(true);
+            }
+        });
+        return () => registerShortcutActions({});
+    }, [registerShortcutActions, isAnyModalOpen, selectedStudentId, filteredStudents]);
+
+    useEffect(() => {
+        if (!showDeleteModal && !showImportModal) return undefined;
+        const onKeyDown = (e) => {
+            if (e.key !== "Escape") return;
+            e.preventDefault();
+            if (showDeleteModal) {
+                setShowDeleteModal(false);
+                setStudentToDelete(null);
+            } else if (showImportModal) {
+                setShowImportModal(false);
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [showDeleteModal, showImportModal]);
 
     return (
         <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-300 font-sans pb-12">
@@ -246,8 +300,13 @@ const Students = () => {
                                     </td>
                                 </tr>
                             ) : (
-                                filteredStudents.map((student, idx) => (
-                                    <tr key={student.sr_no} className={`${idx % 2 === 0 ? 'bg-transparent' : 'bg-slate-50/50 dark:bg-slate-800/20'} hover:bg-blue-50/50 dark:hover:bg-blue-500/5 transition-colors`}>
+                                filteredStudents.map((student, idx) => {
+                                    const isSelected = selectedStudentId === student.sr_no;
+                                    return (
+                                    <tr key={student.sr_no}
+                                        onClick={() => setSelectedStudentId(student.sr_no)}
+                                        aria-selected={isSelected}
+                                        className={`${isSelected ? 'bg-blue-50/80 dark:bg-blue-500/15 ring-1 ring-inset ring-blue-400/50' : idx % 2 === 0 ? 'bg-transparent' : 'bg-slate-50/50 dark:bg-slate-800/20'} hover:bg-blue-50/50 dark:hover:bg-blue-500/5 transition-colors cursor-pointer`}>
                                         <td className="w-[15%] sm:w-[8%] px-2 sm:px-4 py-3 text-center">
                                             <img
                                                 src={resolveImageUrl(student.profilepic, "/uploads/students/default.png", BASE_URL)}
@@ -294,13 +353,13 @@ const Students = () => {
 
                                         <td className="w-[30%] sm:w-[20%] px-2 sm:px-4 py-3 text-right sm:text-center">
                                             <div className="flex items-center justify-end sm:justify-center gap-1 sm:gap-2">
-                                                <button onClick={() => { setIsNew(false); setSelectedStudent(student); }}
+                                                <button onClick={(e) => { e.stopPropagation(); setSelectedStudentId(student.sr_no); setIsNew(false); setSelectedStudent(student); }}
                                                         className="p-1.5 sm:px-3 sm:py-1.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-500/10 dark:hover:text-blue-400 rounded-lg transition-colors flex items-center justify-center"
                                                         title="Edit Student">
                                                     <Edit2 className="w-4 h-4" />
                                                     <span className="hidden xl:inline text-xs font-bold ml-2">Edit</span>
                                                 </button>
-                                                <button onClick={() => { setStudentToDelete(student.sr_no); setShowDeleteModal(true); }}
+                                                <button onClick={(e) => { e.stopPropagation(); setSelectedStudentId(student.sr_no); setStudentToDelete(student.sr_no); setShowDeleteModal(true); }}
                                                         className="p-1.5 sm:px-3 sm:py-1.5 bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-500/20 rounded-lg transition-colors flex items-center justify-center"
                                                         title="Delete Student">
                                                     <Trash2 className="w-4 h-4" />
@@ -309,7 +368,8 @@ const Students = () => {
                                             </div>
                                         </td>
                                     </tr>
-                                ))
+                                    );
+                                })
                             )}
                             </tbody>
                         </table>

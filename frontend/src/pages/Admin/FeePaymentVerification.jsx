@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useOutletContext } from "react-router-dom";
 import {
     AlertCircle,
     CheckCircle2,
@@ -40,11 +41,13 @@ const FeePaymentVerification = () => {
     const [error, setError] = useState("");
     const [toast, setToast] = useState(null);
     const [selectedRequest, setSelectedRequest] = useState(null);
+    const [selectedRowId, setSelectedRowId] = useState(null);
     const [detail, setDetail] = useState(null);
     const [showRejectForm, setShowRejectForm] = useState(false);
     const [rejectionReason, setRejectionReason] = useState("");
     const [rejectionError, setRejectionError] = useState("");
     const [confirmVerify, setConfirmVerify] = useState(false);
+    const rejectTextareaRef = useRef(null);
 
     const selectedCourse = useMemo(() => courses.find(item => item.course_code === course), [courses, course]);
     const termLabel = selectedCourse?.sem_or_year?.toLowerCase() === "year" ? "Year" : "Semester";
@@ -82,7 +85,8 @@ const FeePaymentVerification = () => {
         loadRequests();
     }, [loadRequests]);
 
-    const openReview = async request => {
+    const openReview = useCallback(async request => {
+        setSelectedRowId(request.request_id);
         setSelectedRequest(request);
         setDetail(null);
         setShowRejectForm(false);
@@ -97,16 +101,16 @@ const FeePaymentVerification = () => {
         } finally {
             setDetailLoading(false);
         }
-    };
+    }, [authConfig]);
 
-    const closeReview = () => {
+    const closeReview = useCallback(() => {
         if (actionSubmitting) return;
         setSelectedRequest(null);
         setDetail(null);
         setShowRejectForm(false);
         setRejectionReason("");
         setRejectionError("");
-    };
+    }, [actionSubmitting]);
 
     const verifyRequest = async () => {
         if (!selectedRequest) return;
@@ -124,12 +128,12 @@ const FeePaymentVerification = () => {
         }
     };
 
-    const cancelRejection = () => {
+    const cancelRejection = useCallback(() => {
         if (actionSubmitting) return;
         setShowRejectForm(false);
         setRejectionReason("");
         setRejectionError("");
-    };
+    }, [actionSubmitting]);
 
     const rejectRequest = async event => {
         event.preventDefault();
@@ -172,6 +176,81 @@ const FeePaymentVerification = () => {
     const reviewRequest = detail?.payment_request || selectedRequest;
     const isPending = reviewRequest?.status === "PENDING";
 
+    const outletContext = useOutletContext();
+    const registerShortcutActions = outletContext?.registerShortcutActions;
+
+    useEffect(() => {
+        if (showRejectForm) {
+            const timer = window.setTimeout(() => {
+                rejectTextareaRef.current?.focus();
+            }, 0);
+            return () => window.clearTimeout(timer);
+        }
+        return undefined;
+    }, [showRejectForm]);
+
+    useEffect(() => {
+        if (!registerShortcutActions) return undefined;
+        registerShortcutActions({
+            "payment-open-review": () => {
+                if (selectedRequest || !selectedRowId) return;
+                const found = requests.find(r => r.request_id === selectedRowId);
+                if (found) openReview(found);
+            },
+            "payment-approve": () => {
+                if (selectedRequest && isPending && !showRejectForm && !confirmVerify && !actionSubmitting) {
+                    setConfirmVerify(true);
+                }
+            },
+            "payment-reject": () => {
+                if (selectedRequest && isPending && !showRejectForm && !confirmVerify && !actionSubmitting) {
+                    setShowRejectForm(true);
+                    setRejectionError("");
+                }
+            },
+            "cancel-edit-or-close": () => {
+                if (confirmVerify) {
+                    setConfirmVerify(false);
+                } else if (showRejectForm) {
+                    cancelRejection();
+                } else if (selectedRequest) {
+                    closeReview();
+                }
+            }
+        });
+        return () => registerShortcutActions({});
+    }, [
+        registerShortcutActions,
+        selectedRequest,
+        selectedRowId,
+        requests,
+        openReview,
+        isPending,
+        showRejectForm,
+        confirmVerify,
+        actionSubmitting,
+        cancelRejection,
+        closeReview
+    ]);
+
+    useEffect(() => {
+        if (!selectedRequest) return undefined;
+        const onKeyDown = (event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (confirmVerify) {
+                setConfirmVerify(false);
+            } else if (showRejectForm) {
+                cancelRejection();
+            } else {
+                closeReview();
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [selectedRequest, confirmVerify, showRejectForm, cancelRejection, closeReview]);
+
     return (
         <div className="min-h-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans pb-12">
             {toast && <Toast type={toast.type} message={toast.message} onClose={() => setToast(null)} />}
@@ -196,7 +275,7 @@ const FeePaymentVerification = () => {
 
                 <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
                     <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800"><h2 className="text-sm font-bold">Payment requests</h2></div>
-                    {loading ? <div className="p-16 flex justify-center"><Spinner /></div> : requests.length === 0 ? <div className="p-16 text-center text-sm font-semibold text-slate-500">{status === "PENDING" ? "No pending payment requests." : "No payment requests found."}</div> : <div className="overflow-x-auto"><table className="w-full min-w-[950px]"><thead className="bg-slate-50 dark:bg-slate-950/50"><tr>{["Student", "Roll number", "Course", "Term", "Amount", "UTR", "Status", "Submitted", "Action"].map(label => <th key={label} className="px-5 py-3 text-left text-[10px] uppercase tracking-wider text-slate-500">{label}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{requests.map(request => <tr key={request.request_id}><td className="px-5 py-4 text-sm font-bold">{request.student_name || "-"}</td><td className="px-5 py-4 text-xs font-mono text-slate-500">{request.rollnumber || "-"}</td><td className="px-5 py-4 text-sm">{request.course_code}</td><td className="px-5 py-4 text-sm">{request.semoryear}</td><td className="px-5 py-4 text-sm font-black">{formatCurrency(request.amount)}</td><td className="px-5 py-4 text-xs font-mono">{request.utr}</td><td className="px-5 py-4"><StatusBadge status={request.status} /></td><td className="px-5 py-4 text-xs text-slate-500">{formatDate(request.submitted_at)}</td><td className="px-5 py-4"><button type="button" onClick={() => openReview(request)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">{request.status === "PENDING" ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />} {request.status === "PENDING" ? "Review" : "View"}</button></td></tr>)}</tbody></table></div>}
+                    {loading ? <div className="p-16 flex justify-center"><Spinner /></div> : requests.length === 0 ? <div className="p-16 text-center text-sm font-semibold text-slate-500">{status === "PENDING" ? "No pending payment requests." : "No payment requests found."}</div> : <div className="overflow-x-auto"><table className="w-full min-w-[950px]"><thead className="bg-slate-50 dark:bg-slate-950/50"><tr>{["Student", "Roll number", "Course", "Term", "Amount", "UTR", "Status", "Submitted", "Action"].map(label => <th key={label} className="px-5 py-3 text-left text-[10px] uppercase tracking-wider text-slate-500">{label}</th>)}</tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">{requests.map(request => { const isSelected = selectedRowId === request.request_id; return (<tr key={request.request_id} tabIndex={0} aria-selected={isSelected} onClick={() => setSelectedRowId(request.request_id)} onKeyDown={event => { if (event.key === "Enter" && event.target === event.currentTarget) { event.preventDefault(); openReview(request); } }} className={`${isSelected ? "bg-indigo-50/70 dark:bg-indigo-500/10" : ""} hover:bg-slate-50/70 dark:hover:bg-slate-800/30 cursor-pointer focus:outline-none focus:ring-2 focus:ring-inset focus:ring-indigo-500/40`}><td className="px-5 py-4 text-sm font-bold">{request.student_name || "-"}</td><td className="px-5 py-4 text-xs font-mono text-slate-500">{request.rollnumber || "-"}</td><td className="px-5 py-4 text-sm">{request.course_code}</td><td className="px-5 py-4 text-sm">{request.semoryear}</td><td className="px-5 py-4 text-sm font-black">{formatCurrency(request.amount)}</td><td className="px-5 py-4 text-xs font-mono">{request.utr}</td><td className="px-5 py-4"><StatusBadge status={request.status} /></td><td className="px-5 py-4 text-xs text-slate-500">{formatDate(request.submitted_at)}</td><td className="px-5 py-4"><button type="button" onClick={e => { e.stopPropagation(); openReview(request); }} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">{request.status === "PENDING" ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />} {request.status === "PENDING" ? "Review" : "View"}</button></td></tr>); })}</tbody></table></div>}
                 </section>
             </main>
 
@@ -218,12 +297,13 @@ const FeePaymentVerification = () => {
                 onCancelReject={cancelRejection}
                 onReasonChange={value => { setRejectionReason(value); setRejectionError(""); }}
                 onReject={rejectRequest}
+                rejectTextareaRef={rejectTextareaRef}
             />}
         </div>
     );
 };
 
-const ReviewModal = ({ detailLoading, detail, reviewRequest, isPending, actionSubmitting, confirmVerify, rejectionReason, rejectionError, showRejectForm, onClose, onVerify, onConfirmVerify, onCancelVerify, onShowReject, onCancelReject, onReasonChange, onReject }) => (
+const ReviewModal = ({ detailLoading, detail, reviewRequest, isPending, actionSubmitting, confirmVerify, rejectionReason, rejectionError, showRejectForm, onClose, onVerify, onConfirmVerify, onCancelVerify, onShowReject, onCancelReject, onReasonChange, onReject, rejectTextareaRef }) => (
     <>
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4" role="presentation" onMouseDown={event => event.target === event.currentTarget && onClose()}>
             <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 rounded-2xl shadow-2xl p-6" role="dialog" aria-modal="true" aria-labelledby="request-review-title">
@@ -234,7 +314,7 @@ const ReviewModal = ({ detailLoading, detail, reviewRequest, isPending, actionSu
                     {reviewRequest?.status === "REJECTED" && <p className="mt-4 text-sm text-red-600 dark:text-red-300">Reason: {reviewRequest.rejection_reason || "Not provided"}</p>}
                     {reviewRequest?.status === "VERIFIED" && <div className="mt-4 text-sm text-emerald-700 dark:text-emerald-300">Verified {formatDate(reviewRequest.verified_at)} by {reviewRequest.verified_by || "Admin"}</div>}
                     {isPending && <div className="mt-6 space-y-4">
-                        {!showRejectForm ? <div className="flex flex-col sm:flex-row gap-2"><button type="button" onClick={onVerify} disabled={actionSubmitting} className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold disabled:opacity-50"><CheckCircle2 className="w-4 h-4" /> Verify Payment</button><button type="button" onClick={onShowReject} disabled={actionSubmitting} className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-bold disabled:opacity-50"><XCircle className="w-4 h-4" /> Reject Payment</button></div> : <form onSubmit={onReject} className="border-t border-slate-200 dark:border-slate-800 pt-4"><label htmlFor="rejection-reason" className="block text-sm font-bold mb-1.5">Rejection reason</label><textarea id="rejection-reason" maxLength={500} rows="3" value={rejectionReason} onChange={event => onReasonChange(event.target.value)} className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent resize-y" placeholder="Explain why this payment cannot be verified." /><p className="text-xs text-slate-500 mt-1">{rejectionReason.length}/500</p>{rejectionError && <p className="text-sm text-red-600 dark:text-red-300 mt-2" role="alert">{rejectionError}</p>}<div className="flex gap-2 mt-3"><button type="button" onClick={onCancelReject} disabled={actionSubmitting} className="flex-1 inline-flex items-center justify-center px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-bold">Cancel</button><button type="submit" disabled={actionSubmitting} className="flex-1 inline-flex items-center justify-center px-4 py-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-bold disabled:opacity-50">{actionSubmitting ? "Rejecting..." : "Confirm rejection"}</button></div></form>}
+                        {!showRejectForm ? <div className="flex flex-col sm:flex-row gap-2"><button type="button" onClick={onVerify} disabled={actionSubmitting} className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold disabled:opacity-50"><CheckCircle2 className="w-4 h-4" /> Verify Payment</button><button type="button" onClick={onShowReject} disabled={actionSubmitting} className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-bold disabled:opacity-50"><XCircle className="w-4 h-4" /> Reject Payment</button></div> : <form onSubmit={onReject} className="border-t border-slate-200 dark:border-slate-800 pt-4"><label htmlFor="rejection-reason" className="block text-sm font-bold mb-1.5">Rejection reason</label><textarea ref={rejectTextareaRef} id="rejection-reason" maxLength={500} rows="3" value={rejectionReason} onChange={event => onReasonChange(event.target.value)} className="w-full px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent resize-y" placeholder="Explain why this payment cannot be verified." /><p className="text-xs text-slate-500 mt-1">{rejectionReason.length}/500</p>{rejectionError && <p className="text-sm text-red-600 dark:text-red-300 mt-2" role="alert">{rejectionError}</p>}<div className="flex gap-2 mt-3"><button type="button" onClick={onCancelReject} disabled={actionSubmitting} className="flex-1 inline-flex items-center justify-center px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-bold">Cancel</button><button type="submit" disabled={actionSubmitting} className="flex-1 inline-flex items-center justify-center px-4 py-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-bold disabled:opacity-50">{actionSubmitting ? "Rejecting..." : "Confirm rejection"}</button></div></form>}
                     </div>}
                 </>}
             </div>
