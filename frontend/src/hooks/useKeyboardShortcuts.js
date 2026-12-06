@@ -103,6 +103,7 @@ export function useKeyboardShortcuts({
             const inEditable = isEditableElement(event.target);
 
             for (const entry of current.registry) {
+                if (entry.helpOnly) continue;
                 if (!entry.roles?.includes(current.role)) continue;
 
                 const matchesContext =

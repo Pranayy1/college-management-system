@@ -409,6 +409,66 @@ export const KEYBOARD_SHORTCUTS = [
         implemented: true
     },
     {
+        id: "grid-tab-next",
+        action: "Move to next editable cell / control",
+        keys: "Tab",
+        key: "Tab",
+        modifiers: {},
+        module: "Grid Navigation",
+        description: "Follows standard accessible focus order across cells and form controls.",
+        roles: ["admin", "faculty"],
+        contexts: ["attendance", "marks", "students", "faculties"],
+        allowInInput: true,
+        requiresGrid: false,
+        implemented: true,
+        helpOnly: true
+    },
+    {
+        id: "grid-tab-prev",
+        action: "Move to previous editable cell / control",
+        keys: "Shift + Tab",
+        key: "Tab",
+        modifiers: { shift: true },
+        module: "Grid Navigation",
+        description: "Moves focus backward in accessible tab order.",
+        roles: ["admin", "faculty"],
+        contexts: ["attendance", "marks", "students", "faculties"],
+        allowInInput: true,
+        requiresGrid: false,
+        implemented: true,
+        helpOnly: true
+    },
+    {
+        id: "marks-enter-digits",
+        action: "Enter numeric marks",
+        keys: "0–9",
+        key: "",
+        modifiers: {},
+        module: "Marks Entry",
+        description: "Types numeric digits into the selected marks input cell.",
+        roles: ["admin", "faculty"],
+        contexts: ["marks"],
+        allowInInput: true,
+        requiresGrid: true,
+        implemented: true,
+        helpOnly: true
+    },
+    {
+        id: "marks-backspace-digit",
+        action: "Delete previous digit in marks cell",
+        keys: "Backspace",
+        key: "Backspace",
+        modifiers: {},
+        module: "Marks Entry",
+        description: "Removes the last typed digit while editing a marks cell.",
+        roles: ["admin", "faculty"],
+        contexts: ["marks"],
+        allowInInput: true,
+        requiresGrid: true,
+        implemented: true,
+        helpOnly: true
+    },
+    {
         id: "student-add",
         action: "Add a new student",
         keys: "Alt + N",
@@ -584,6 +644,7 @@ export function getAvailableShortcuts({
     role,
     context = "global",
     hasGrid = false,
+    scope = "page",
     registry = KEYBOARD_SHORTCUTS
 }) {
     if (!SHORTCUT_ROLES.includes(role)) {
@@ -593,6 +654,9 @@ export function getAvailableShortcuts({
     return registry
         .filter((entry) => {
             if (!entry.roles?.includes(role)) return false;
+            if (scope === "all") {
+                return Boolean(entry.implemented);
+            }
             const matchesContext =
                 entry.contexts?.includes("global") || entry.contexts?.includes(context);
             if (!matchesContext) return false;

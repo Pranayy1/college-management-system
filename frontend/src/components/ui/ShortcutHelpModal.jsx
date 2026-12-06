@@ -6,6 +6,16 @@ import {
     getAvailableShortcuts
 } from "../../config/keyboardShortcuts";
 
+const CONTEXT_LABELS = {
+    global: "General",
+    attendance: "Attendance",
+    marks: "Marks",
+    students: "Students",
+    faculties: "Faculties",
+    "payment-verification": "Payment Verification",
+    fees: "Fees"
+};
+
 export default function ShortcutHelpModal({
     open,
     onClose,
@@ -15,6 +25,7 @@ export default function ShortcutHelpModal({
     registry = KEYBOARD_SHORTCUTS
 }) {
     const [query, setQuery] = useState("");
+    const [viewScope, setViewScope] = useState("all"); // "all" | "page"
     const dialogRef = useRef(null);
     const searchInputRef = useRef(null);
     const closeButtonRef = useRef(null);
@@ -49,6 +60,7 @@ export default function ShortcutHelpModal({
                 event.preventDefault();
                 event.stopPropagation();
                 setQuery("");
+                setViewScope("all");
                 onClose?.();
                 return;
             }
@@ -81,8 +93,11 @@ export default function ShortcutHelpModal({
 
     const handleClose = () => {
         setQuery("");
+        setViewScope("all");
         onClose?.();
     };
+
+    const contextLabel = CONTEXT_LABELS[context] || context;
 
     const availableShortcuts = useMemo(
         () =>
@@ -90,9 +105,10 @@ export default function ShortcutHelpModal({
                 role,
                 context,
                 hasGrid,
+                scope: viewScope,
                 registry
             }),
-        [role, context, hasGrid, registry]
+        [role, context, hasGrid, viewScope, registry]
     );
 
     const filteredShortcuts = useMemo(() => {
@@ -125,32 +141,69 @@ export default function ShortcutHelpModal({
             >
                 {/* Header */}
                 <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                        <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-500/20">
+                    <div className="flex items-center gap-3 min-w-0">
+                        <div className="p-2 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-500/20 shrink-0">
                             <Keyboard className="w-5 h-5" />
                         </div>
-                        <div>
+                        <div className="min-w-0">
                             <h2
                                 id="shortcut-help-title"
-                                className="text-base font-bold text-slate-900 dark:text-slate-100"
+                                className="text-base font-bold text-slate-900 dark:text-slate-100 truncate"
                             >
                                 Keyboard Shortcuts
                             </h2>
-                            <p className="text-xs text-slate-500 dark:text-slate-400">
-                                Sorted A–Z for your role and active screen ({context})
+                            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                {viewScope === "all"
+                                    ? "Sorted A–Z · All permitted shortcuts"
+                                    : `Sorted A–Z · Page related (${contextLabel})`}
                             </p>
                         </div>
                     </div>
 
-                    <button
-                        ref={closeButtonRef}
-                        type="button"
-                        onClick={handleClose}
-                        aria-label="Close Keyboard Shortcuts"
-                        className="p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                    >
-                        <X className="w-5 h-5" />
-                    </button>
+                    <div className="flex items-center gap-3 shrink-0">
+                        <div
+                            role="group"
+                            aria-label="Shortcut scope filter"
+                            className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/80"
+                        >
+                            <button
+                                type="button"
+                                onClick={() => setViewScope("all")}
+                                aria-pressed={viewScope === "all"}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500/50 ${
+                                    viewScope === "all"
+                                        ? "bg-indigo-600 text-white shadow-xs"
+                                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                                }`}
+                            >
+                                All Shortcuts
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setViewScope("page")}
+                                aria-pressed={viewScope === "page"}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500/50 ${
+                                    viewScope === "page"
+                                        ? "bg-indigo-600 text-white shadow-xs"
+                                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                                }`}
+                            >
+                                This Page
+                            </button>
+                        </div>
+
+                        <div className="h-6 w-px bg-slate-200 dark:bg-slate-800" aria-hidden="true" />
+
+                        <button
+                            ref={closeButtonRef}
+                            type="button"
+                            onClick={handleClose}
+                            aria-label="Close Keyboard Shortcuts"
+                            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                        >
+                            <X className="w-5 h-5" />
+                        </button>
+                    </div>
                 </div>
 
                 {/* Search Input */}
