@@ -214,6 +214,11 @@ const StudentAttendance = () => {
                             <div className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300">
                               {item.attended_classes} / {item.total_classes}
                             </div>
+                            {item.present_count !== undefined && (
+                              <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-1">
+                                P:{item.present_count ?? 0} · A:{item.absent_count ?? 0} · L:{item.late_count ?? 0} · O:{item.on_duty_count ?? 0}
+                              </div>
+                            )}
                           </td>
                           <td className="w-[25%] sm:w-[30%] px-4 sm:px-6 py-4 text-center">
                             <span

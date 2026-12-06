@@ -1,8 +1,20 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import api from "../../utils/api";
 import ConfirmDeleteModal from "../../components/modals/ConfirmDeleteModal.jsx";
 import ConfirmSaveModal from "../../components/modals/ConfirmSaveModal.jsx";
 import Toast from "../../components/ui/Toast.jsx";
+import AttendanceGridTable from "../../components/attendance/AttendanceGridTable.jsx";
+import {
+    AttendanceHolidayBanner,
+    AttendanceStatusCapsule
+} from "../../components/attendance/AttendanceStatusControls.jsx";
+import {
+    VALID_STUDENT_STATUSES,
+    buildAttendancePayloadRecords,
+    buildDefaultAttendanceMap,
+    normalizeRecordStatus,
+    summarizeAttendanceStatuses
+} from "../../utils/attendanceStatus.js";
 import {
     ClipboardEdit,
     Filter,
@@ -27,12 +39,18 @@ const EditAttendance = () => {
     const [selectedSubject, setSelectedSubject] = useState("");
     const [selectedDate, setSelectedDate] = useState("");
 
-    const [checkedStudents, setCheckedStudents] = useState({});
+    const [attendanceByStudent, setAttendanceByStudent] = useState({});
+    const [isHoliday, setIsHoliday] = useState(false);
+    const [loadingAttendance, setLoadingAttendance] = useState(false);
+
     const [error, setError] = useState("");
     const [toast, setToast] = useState(null);
 
     const [showSaveModal, setShowSaveModal] = useState(false);
     const [showDeleteModal, setShowDeleteModal] = useState(false);
+    const [holidayModalMode, setHolidayModalMode] = useState(null); // "mark" | "remove" | null
+    const [savingAttendance, setSavingAttendance] = useState(false);
+    const [savingHoliday, setSavingHoliday] = useState(false);
 
     /* ================= ACTION: RESET ================= */
     const handleReset = () => {
@@ -40,7 +58,8 @@ const EditAttendance = () => {
         setSelectedSem("");
         setSelectedSubject("");
         setSelectedDate("");
-        setCheckedStudents({});
+        setAttendanceByStudent({});
+        setIsHoliday(false);
         setAttendanceDates([]);
         setError("");
     };
@@ -102,7 +121,8 @@ const EditAttendance = () => {
                 setSelectedSubject("");
                 setSelectedDate("");
                 setAttendanceDates([]);
-                setCheckedStudents({});
+                setAttendanceByStudent({});
+                setIsHoliday(false);
                 setError("");
             } catch {
                 setError("Failed to load subjects or students.");
@@ -114,23 +134,30 @@ const EditAttendance = () => {
 
     /* ================= FETCH EXISTING DATES ================= */
 
+    const refreshDates = useCallback(async () => {
+        if (!selectedSubject || !selectedCourse || !selectedSem) return [];
+        const res = await api.get(
+            `/api/attendance/dates?subjectcode=${selectedSubject}&courcecode=${selectedCourse}&semoryear=${selectedSem}`,
+            { headers: { Authorization: `Bearer ${token}` } }
+        );
+
+        const formattedDates = (res.data || []).map(d => ({
+            date: String(d.date).slice(0, 10),
+            is_holiday: Boolean(d.is_holiday)
+        }));
+        setAttendanceDates(formattedDates);
+        return formattedDates;
+    }, [selectedSubject, selectedCourse, selectedSem, token]);
+
     useEffect(() => {
         if (!selectedSubject) return;
 
         const fetchDates = async () => {
             try {
-                const res = await api.get(
-                    `/api/attendance/dates?subjectcode=${selectedSubject}&courcecode=${selectedCourse}&semoryear=${selectedSem}`,
-                    { headers: { Authorization: `Bearer ${token}` } }
-                );
-
-                const formattedDates = (res.data || []).map(d => ({
-                    date: String(d.date).slice(0, 10)
-                }));
-
-                setAttendanceDates(formattedDates);
+                await refreshDates();
                 setSelectedDate("");
-                setCheckedStudents({});
+                setAttendanceByStudent({});
+                setIsHoliday(false);
                 setError("");
             } catch {
                 setAttendanceDates([]);
@@ -138,7 +165,7 @@ const EditAttendance = () => {
         };
 
         fetchDates();
-    }, [selectedSubject, selectedCourse, selectedSem, token]);
+    }, [selectedSubject, refreshDates]);
 
     /* ================= LOAD ATTENDANCE ================= */
 
@@ -148,40 +175,92 @@ const EditAttendance = () => {
 
         const loadAttendance = async () => {
             try {
+                setLoadingAttendance(true);
                 const res = await api.get(
                     `/api/attendance?subjectcode=${selectedSubject}&date=${selectedDate}&courcecode=${selectedCourse}&semoryear=${selectedSem}`,
                     { headers: { Authorization: `Bearer ${token}` } }
                 );
 
-                const map = {};
-                students.forEach(student => {
-                    map[Number(student.student_id)] = false;
-                });
+                const payload = res.data;
+                const holidayState = Boolean(payload?.is_holiday);
+                setIsHoliday(holidayState);
 
-                res.data.forEach(record => {
-                    const id = Number(record.student_id);
-                    const present = Number(record.present);
-                    map[id] = present === 1;
-                });
-
-                setCheckedStudents(map);
+                if (holidayState) {
+                    setAttendanceByStudent({});
+                } else {
+                    const records = Array.isArray(payload?.records)
+                        ? payload.records
+                        : Array.isArray(payload)
+                            ? payload
+                            : [];
+                    const map = buildDefaultAttendanceMap(students, "A");
+                    records.forEach(record => {
+                        map[Number(record.student_id)] = normalizeRecordStatus(record);
+                    });
+                    setAttendanceByStudent(map);
+                }
                 setError("");
             } catch {
                 setError("Failed to load attendance.");
+            } finally {
+                setLoadingAttendance(false);
             }
         };
 
         loadAttendance();
     }, [selectedCourse, selectedSem, selectedSubject, selectedDate, students, token]);
 
-    /* ================= TOGGLE ================= */
+    /* ================= STATUS HANDLERS ================= */
 
-    const toggleStudent = (id) => {
-        setCheckedStudents(prev => ({
+    const setStudentStatus = useCallback((studentId, status) => {
+        if (!VALID_STUDENT_STATUSES.has(status) || isHoliday) return;
+        setAttendanceByStudent(prev => ({
             ...prev,
-            [id]: !prev[id]
+            [studentId]: status
         }));
-    };
+    }, [isHoliday]);
+
+    const fillRangeStatus = useCallback((studentIds, status) => {
+        if (!VALID_STUDENT_STATUSES.has(status) || isHoliday || !studentIds.length) return;
+        setAttendanceByStudent(prev => {
+            const next = { ...prev };
+            studentIds.forEach(id => {
+                next[id] = status;
+            });
+            return next;
+        });
+    }, [isHoliday]);
+
+    const handleMarkAll = useCallback((status) => {
+        if (!VALID_STUDENT_STATUSES.has(status) || isHoliday) return;
+        setAttendanceByStudent(buildDefaultAttendanceMap(students, status));
+    }, [students, isHoliday]);
+
+    const statusCounts = useMemo(
+        () => summarizeAttendanceStatuses(students, attendanceByStudent),
+        [students, attendanceByStudent]
+    );
+
+    /* ================= MODAL ESCAPE HANDLER ================= */
+
+    useEffect(() => {
+        if (!showSaveModal && !showDeleteModal && !holidayModalMode) return;
+        const handleKeyDown = (event) => {
+            if (event.key !== "Escape") return;
+            if (showSaveModal && !savingAttendance) {
+                event.preventDefault();
+                setShowSaveModal(false);
+            } else if (showDeleteModal) {
+                event.preventDefault();
+                setShowDeleteModal(false);
+            } else if (holidayModalMode && !savingHoliday) {
+                event.preventDefault();
+                setHolidayModalMode(null);
+            }
+        };
+        window.addEventListener("keydown", handleKeyDown);
+        return () => window.removeEventListener("keydown", handleKeyDown);
+    }, [showSaveModal, savingAttendance, showDeleteModal, holidayModalMode, savingHoliday]);
 
     /* ================= UPDATE ================= */
 
@@ -190,12 +269,14 @@ const EditAttendance = () => {
             setError("Select a date first.");
             return;
         }
+        if (isHoliday) {
+            setError("Remove Holiday status before updating student attendance.");
+            return;
+        }
 
         try {
-            const records = students.map(student => ({
-                student_id: student.student_id,
-                present: checkedStudents[student.student_id] ? 1 : 0
-            }));
+            setSavingAttendance(true);
+            const records = buildAttendancePayloadRecords(students, attendanceByStudent);
 
             await api.post(
                 "/api/attendance",
@@ -215,6 +296,50 @@ const EditAttendance = () => {
             const apiError = err.response?.data?.message || "Failed to update attendance.";
             setError(apiError);
             setToast({ type: "error", message: apiError });
+        } finally {
+            setSavingAttendance(false);
+        }
+    };
+
+    /* ================= HOLIDAY ================= */
+
+    const handleConfirmHolidayToggle = async () => {
+        if (!selectedDate || !selectedSubject || !selectedCourse || !selectedSem) return;
+        const targetIsHoliday = holidayModalMode === "mark";
+        try {
+            setSavingHoliday(true);
+            const res = await api.patch(
+                "/api/attendance/holiday",
+                {
+                    subjectcode: selectedSubject,
+                    date: selectedDate,
+                    courcecode: selectedCourse,
+                    semoryear: Number(selectedSem),
+                    is_holiday: targetIsHoliday
+                },
+                { headers: { Authorization: `Bearer ${token}` } }
+            );
+
+            setHolidayModalMode(null);
+            setIsHoliday(targetIsHoliday);
+            setAttendanceByStudent(
+                targetIsHoliday ? {} : buildDefaultAttendanceMap(students, "A")
+            );
+            await refreshDates();
+            setError("");
+            setToast({
+                type: "success",
+                message:
+                    res.data?.message ||
+                    (targetIsHoliday ? "Session marked as Holiday." : "Holiday removed for session.")
+            });
+        } catch (err) {
+            const apiError = err.response?.data?.message || "Failed to update holiday status.";
+            setHolidayModalMode(null);
+            setError(apiError);
+            setToast({ type: "error", message: apiError });
+        } finally {
+            setSavingHoliday(false);
         }
     };
 
@@ -237,22 +362,14 @@ const EditAttendance = () => {
                 }
             });
 
-            const res = await api.get(
-                `/api/attendance/dates?subjectcode=${selectedSubject}&courcecode=${selectedCourse}&semoryear=${selectedSem}`,
-                { headers: { Authorization: `Bearer ${token}` } }
-            );
-
-            const formattedDates = (res.data || []).map(d => ({
-                date: String(d.date).slice(0, 10)
-            }));
-
-            setAttendanceDates(formattedDates);
+            await refreshDates();
             setSelectedDate("");
-            setCheckedStudents({});
+            setAttendanceByStudent({});
+            setIsHoliday(false);
             setToast({ type: "success", message: "Attendance deleted successfully." });
             setError("");
-        } catch {
-            const delError = "Failed to delete attendance record.";
+        } catch (err) {
+            const delError = err.response?.data?.message || "Failed to delete attendance record.";
             setError(delError);
             setToast({ type: "error", message: delError });
         }
@@ -270,10 +387,9 @@ const EditAttendance = () => {
                         </div>
                         <div>
                             <h1 className="text-lg font-bold tracking-tight leading-tight">Edit Attendance</h1>
-                            <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 uppercase tracking-widest hidden sm:block">Faculty Dashboard</p>
+                            <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 uppercase tracking-widest hidden sm:block">Admin Attendance</p>
                         </div>
                     </div>
-                    {/* RESET BUTTON */}
                     <button onClick={handleReset} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors">
                         <RotateCcw className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Reset Form</span>
                     </button>
@@ -320,62 +436,51 @@ const EditAttendance = () => {
                         <select value={selectedDate} onChange={(e) => { setSelectedDate(e.target.value); setError(""); }} disabled={!selectedSubject || attendanceDates.length === 0}
                                 className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-sm text-slate-900 dark:text-slate-100 disabled:opacity-40 outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all cursor-pointer">
                             <option value="">{attendanceDates.length === 0 && selectedSubject ? "No Records Found" : "Select Date..."}</option>
-                            {attendanceDates.map(d => <option key={d.date} value={d.date}>{d.date}</option>)}
+                            {attendanceDates.map(d => (
+                                <option key={d.date} value={d.date}>
+                                    {d.date}{d.is_holiday ? " (Holiday)" : ""}
+                                </option>
+                            ))}
                         </select>
                     </div>
                 </section>
 
                 {/* ATTENDANCE LEDGER */}
                 {selectedDate ? (
-                    <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-500">
-                        <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50">
-                            <table className="w-full table-fixed">
-                                <thead>
-                                <tr>
-                                    <th className="w-[30%] sm:w-[25%] px-4 sm:px-6 py-4 text-left text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">Roll No</th>
-                                    <th className="w-[50%] sm:w-[50%] px-2 sm:px-4 py-4 text-left text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">Student Name</th>
-                                    <th className="w-[20%] sm:w-[25%] px-4 sm:px-6 py-4 text-center text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">Present</th>
-                                </tr>
-                                </thead>
-                            </table>
-                        </div>
+                    <div className="space-y-4">
+                        <AttendanceStatusCapsule
+                            counts={isHoliday ? null : statusCounts}
+                            isHoliday={isHoliday}
+                            canModifySession={true}
+                            onMarkAll={handleMarkAll}
+                            onRequestHolidayToggle={() => setHolidayModalMode(isHoliday ? "remove" : "mark")}
+                            savingHoliday={savingHoliday}
+                        />
 
-                        <div className="w-full">
-                            <table className="w-full table-fixed">
-                                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                                {students.length === 0 ? (
-                                    <tr>
-                                        <td colSpan="3" className="px-6 py-12 text-center text-slate-500 dark:text-slate-400 text-sm">
-                                            No students enrolled in this selection.
-                                        </td>
-                                    </tr>
-                                ) : (
-                                    students.map((student, idx) => (
-                                        <tr key={student.student_id} className={`${idx % 2 === 0 ? 'bg-transparent' : 'bg-slate-50/50 dark:bg-slate-800/20'} hover:bg-blue-50/50 dark:hover:bg-blue-500/5 transition-colors cursor-pointer`}
-                                            onClick={() => toggleStudent(student.student_id)}>
-                                            <td className="w-[30%] sm:w-[25%] px-4 sm:px-6 py-4">
-                                                <div className="text-[11px] sm:text-xs font-mono font-bold text-slate-600 dark:text-slate-400 truncate">{student.rollnumber}</div>
-                                            </td>
-                                            <td className="w-[50%] sm:w-[50%] px-2 sm:px-4 py-4">
-                                                <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                                                    {student.firstname} {student.lastname}
-                                                </div>
-                                            </td>
-                                            <td className="w-[20%] sm:w-[25%] px-4 sm:px-6 py-4 text-center" onClick={(e) => e.stopPropagation()}>
-                                                <input
-                                                    type="checkbox"
-                                                    checked={!!checkedStudents[student.student_id]}
-                                                    onChange={() => toggleStudent(student.student_id)}
-                                                    className="h-5 w-5 rounded border-slate-300 dark:border-slate-600 text-blue-600 bg-white dark:bg-slate-900 focus:ring-blue-500 dark:focus:ring-blue-500/50 cursor-pointer transition-colors"
-                                                />
-                                            </td>
-                                        </tr>
-                                    ))
-                                )}
-                                </tbody>
-                            </table>
-                        </div>
-                    </section>
+                        {isHoliday ? (
+                            <AttendanceHolidayBanner
+                                date={selectedDate}
+                                canModifySession={true}
+                                onRemoveHoliday={() => setHolidayModalMode("remove")}
+                                savingHoliday={savingHoliday}
+                            />
+                        ) : (
+                            <AttendanceGridTable
+                                students={students}
+                                attendanceByStudent={attendanceByStudent}
+                                onStatusChange={setStudentStatus}
+                                onFillRange={fillRangeStatus}
+                                onRequestSave={() => {
+                                    if (!savingAttendance && students.length > 0) {
+                                        setShowSaveModal(true);
+                                    }
+                                }}
+                                editable={!loadingAttendance}
+                                loading={loadingAttendance}
+                                accent="blue"
+                            />
+                        )}
+                    </div>
                 ) : (
                     /* MODERN EMPTY STATE */
                     <div className="flex flex-col items-center justify-center py-20 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl text-center px-4 shadow-sm">
@@ -389,22 +494,25 @@ const EditAttendance = () => {
             </main>
 
             {/* STICKY BOTTOM ACTION BAR */}
-            {selectedDate && students.length > 0 && (
+            {selectedDate && (students.length > 0 || isHoliday) && (
                 <div className="sticky bottom-0 mt-auto w-full z-20 bg-white/90 dark:bg-slate-900/90 backdrop-blur-lg border-t border-slate-200 dark:border-slate-800 p-4 shadow-[0_-10px_15px_-3px_rgba(0,0,0,0.05)]">
                     <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
                         <div className="hidden sm:flex items-center gap-2 text-sm font-medium text-slate-500">
                             <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                            Editing record for {selectedDate}
+                            {isHoliday ? `Holiday session for ${selectedDate}` : `Editing record for ${selectedDate}`}
                         </div>
                         <div className="flex w-full sm:w-auto items-center justify-end gap-3">
                             <button onClick={() => setShowDeleteModal(true)}
                                     className="w-full sm:w-auto px-6 py-2.5 rounded-xl text-sm font-bold bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-500/20 hover:bg-red-100 dark:hover:bg-red-500/20 transition-all active:scale-95 flex items-center justify-center gap-2">
                                 <Trash2 className="w-4 h-4" /> Delete
                             </button>
-                            <button onClick={() => setShowSaveModal(true)}
-                                    className="w-full sm:w-auto px-8 py-2.5 rounded-xl text-sm font-bold bg-blue-600 text-white hover:bg-blue-700 shadow-sm transition-all active:scale-95 flex items-center justify-center gap-2">
-                                <Save className="w-4 h-4" /> Update
-                            </button>
+                            {!isHoliday && students.length > 0 && (
+                                <button onClick={() => setShowSaveModal(true)}
+                                        disabled={savingAttendance}
+                                        className="w-full sm:w-auto px-8 py-2.5 rounded-xl text-sm font-bold bg-blue-600 text-white hover:bg-blue-700 shadow-sm transition-all active:scale-95 flex items-center justify-center gap-2 disabled:opacity-50">
+                                    <Save className="w-4 h-4" /> Update
+                                </button>
+                            )}
                         </div>
                     </div>
                 </div>
@@ -416,6 +524,7 @@ const EditAttendance = () => {
                 title="Confirm Updates"
                 message={`Submit modified attendance records for ${selectedDate}? This will overwrite existing data on the server.`}
                 confirmText="Update Records"
+                loading={savingAttendance}
                 onCancel={() => setShowSaveModal(false)}
                 onConfirm={() => {
                     setShowSaveModal(false);
@@ -432,6 +541,25 @@ const EditAttendance = () => {
                     setShowDeleteModal(false);
                     deleteAttendance();
                 }}
+            />
+
+            <ConfirmDeleteModal
+                show={holidayModalMode === "mark"}
+                title="Mark Session as Holiday"
+                message={`Mark ${selectedDate} as a Holiday for ${selectedSubject}? All individual student attendance rows for this session will be deleted, and this date will be excluded from attendance totals.`}
+                loading={savingHoliday}
+                onCancel={() => setHolidayModalMode(null)}
+                onConfirm={handleConfirmHolidayToggle}
+            />
+
+            <ConfirmSaveModal
+                show={holidayModalMode === "remove"}
+                title="Remove Holiday Status"
+                message={`Remove Holiday status for ${selectedDate}? This converts the session into an ordinary empty session without restoring previous attendance rows.`}
+                confirmText="Remove Holiday"
+                loading={savingHoliday}
+                onCancel={() => setHolidayModalMode(null)}
+                onConfirm={handleConfirmHolidayToggle}
             />
 
             {toast && <Toast type={toast.type} message={toast.message} onClose={() => setToast(null)} />}

@@ -4,6 +4,7 @@ const path = require("path");
 const multer = require("multer");
 const attendanceController = require("../controllers/attendanceController");
 const authMiddleware = require("../middleware/authMiddleware");
+const roleAuth = require("../middleware/roleAuthMiddleware");
 
 const storage = multer.memoryStorage();
 
@@ -23,15 +24,18 @@ const upload = multer({
   fileFilter,
 });
 
-router.get("/students", attendanceController.getStudents);
-router.get("/", attendanceController.getAttendanceByDate);
-router.get("/dates", attendanceController.getAttendanceDates);
-router.post("/", authMiddleware, attendanceController.saveAttendance);
-router.delete("/", attendanceController.deleteAttendance);
-router.get("/report", attendanceController.getReport);
+const adminOrFaculty = roleAuth(["admin", "faculty"]);
 
-router.post("/import", authMiddleware, upload.single("file"), attendanceController.importAttendance);
+router.get("/students", authMiddleware, adminOrFaculty, attendanceController.getStudents);
+router.get("/", authMiddleware, adminOrFaculty, attendanceController.getAttendanceByDate);
+router.get("/dates", authMiddleware, adminOrFaculty, attendanceController.getAttendanceDates);
+router.post("/", authMiddleware, adminOrFaculty, attendanceController.saveAttendance);
+router.patch("/holiday", authMiddleware, adminOrFaculty, attendanceController.setAttendanceHoliday);
+router.delete("/", authMiddleware, adminOrFaculty, attendanceController.deleteAttendance);
+router.get("/report", authMiddleware, adminOrFaculty, attendanceController.getReport);
 
-router.get("/template", authMiddleware, attendanceController.downloadAttendanceTemplate);
+router.post("/import", authMiddleware, adminOrFaculty, upload.single("file"), attendanceController.importAttendance);
+
+router.get("/template", authMiddleware, adminOrFaculty, attendanceController.downloadAttendanceTemplate);
 
 module.exports = router;

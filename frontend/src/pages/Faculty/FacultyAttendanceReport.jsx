@@ -200,7 +200,7 @@ export default function FacultyAttendanceReport() {
                 <Search className="w-4 h-4 text-indigo-600 dark:text-indigo-500" /> Statistical Breakdown
               </h2>
               <div className="flex gap-12 text-[11px] font-bold uppercase text-slate-500 dark:text-slate-400 tracking-widest pr-4">
-                <span className="hidden sm:inline">P / T Count</span>
+                <span className="hidden sm:inline">Attended / Total</span>
                 <span>Aggregate %</span>
               </div>
             </div>
@@ -218,16 +218,20 @@ export default function FacultyAttendanceReport() {
               ) : (
                 reportData.map((student) => {
                   const low = Number(student.percentage) < 75;
+                  const attended = student.attended_classes ?? student.present_count ?? 0;
                   return (
                     <div key={student.rollnumber} className="px-6 py-4 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
                       <div>
                         <div className="text-[11px] font-mono font-bold text-indigo-600 dark:text-indigo-400">{student.rollnumber}</div>
                         <div className="text-sm font-bold text-slate-900 dark:text-white">{student.name}</div>
+                        <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                          P:{student.present_count ?? 0} · A:{student.absent_count ?? 0} · L:{student.late_count ?? 0} · O:{student.on_duty_count ?? 0}
+                        </div>
                       </div>
                       
                       <div className="flex gap-12 items-center">
                         <div className="hidden sm:block text-right">
-                          <p className="text-xs font-bold text-slate-700 dark:text-slate-300">{student.present_count} <span className="text-slate-400 dark:text-slate-600 mx-1">/</span> {student.total_classes}</p>
+                          <p className="text-xs font-bold text-slate-700 dark:text-slate-300">{attended} <span className="text-slate-400 dark:text-slate-600 mx-1">/</span> {student.total_classes}</p>
                         </div>
                         <div className={`min-w-[80px] text-center px-3 py-1.5 rounded-lg border font-black text-xs ${
                           low 

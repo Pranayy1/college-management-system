@@ -178,7 +178,7 @@ const AttendanceReport = () => {
                                     <thead>
                                     <tr>
                                         <th className="w-[45%] sm:w-[40%] px-4 sm:px-6 py-4 text-left text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">Student Profile</th>
-                                        <th className="w-[30%] px-2 sm:px-4 py-4 text-center text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">Classes (P/T)</th>
+                                        <th className="w-[30%] px-2 sm:px-4 py-4 text-center text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">Attended / Total</th>
                                         <th className="w-[25%] sm:w-[30%] px-4 sm:px-6 py-4 text-center text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">Attendance %</th>
                                     </tr>
                                     </thead>
@@ -190,6 +190,7 @@ const AttendanceReport = () => {
                                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
                                     {reportData.map((student, idx) => {
                                         const low = Number(student.percentage) < 75;
+                                        const attended = student.attended_classes ?? student.present_count ?? 0;
                                         return (
                                             <tr key={student.rollnumber} className={`${idx % 2 === 0 ? 'bg-transparent' : 'bg-slate-50/50 dark:bg-slate-800/20'} hover:bg-indigo-50/50 dark:hover:bg-indigo-500/5 transition-colors`}>
                                                 <td className="w-[45%] sm:w-[40%] px-4 sm:px-6 py-4">
@@ -198,7 +199,10 @@ const AttendanceReport = () => {
                                                 </td>
                                                 <td className="w-[30%] px-2 sm:px-4 py-4 text-center">
                                                     <div className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300">
-                                                        {student.present_count} / {student.total_classes}
+                                                        {attended} / {student.total_classes}
+                                                    </div>
+                                                    <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-1">
+                                                        P:{student.present_count ?? 0} · A:{student.absent_count ?? 0} · L:{student.late_count ?? 0} · O:{student.on_duty_count ?? 0}
                                                     </div>
                                                 </td>
                                                 <td className="w-[25%] sm:w-[30%] px-4 sm:px-6 py-4 text-center">

@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { 
     X, FileDown, Upload, AlertCircle, FileSpreadsheet, 
     ArrowRight, Loader2, UploadCloud, CheckCircle2 
@@ -18,7 +18,19 @@ export default function ImportAttendanceModal({
     const [loading, setLoading] = useState(false);
     const [result, setResult] = useState(null);
     const [error, setError] = useState("");
+    const [rowErrors, setRowErrors] = useState([]);
     const fileInputRef = useRef(null);
+
+    useEffect(() => {
+        const onKeyDown = (event) => {
+            if (event.key === "Escape" && !loading) {
+                event.preventDefault();
+                onClose?.();
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [loading, onClose]);
 
     /* ================= UNIVERSAL DOWNLOAD LOGIC ================= */
     const handleDownloadTemplate = async () => {
@@ -62,6 +74,7 @@ export default function ImportAttendanceModal({
         
         setFile(selectedFile);
         setError("");
+        setRowErrors([]);
         setResult(null);
     };
 
@@ -72,6 +85,7 @@ export default function ImportAttendanceModal({
         try {
             setLoading(true);
             setError("");
+            setRowErrors([]);
             
             const formData = new FormData();
             formData.append("file", file, file.name);
@@ -91,7 +105,11 @@ export default function ImportAttendanceModal({
             if (onImportSuccess) onImportSuccess(res.data);
         } catch (err) {
             const msg = err?.response?.data?.message || "Sync failed. Ensure template format matches.";
+            const apiRowErrors = Array.isArray(err?.response?.data?.errors)
+                ? err.response.data.errors
+                : [];
             setError(msg);
+            setRowErrors(apiRowErrors);
         } finally {
             setLoading(false);
         }
@@ -135,9 +153,12 @@ export default function ImportAttendanceModal({
                         
                         {/* Step 1: Download Template */}
                         <div className="bg-slate-50 dark:bg-slate-950/50 p-6 rounded-2xl border border-slate-100 dark:border-slate-800/60">
-                            <p className="text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 mb-4 flex items-center gap-2">
+                            <p className="text-xs font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 mb-3 flex items-center gap-2">
                                 <span className="w-5 h-5 rounded-full bg-slate-200 dark:bg-slate-800 flex items-center justify-center text-[10px]">1</span>
                                 Requirement
+                            </p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mb-4 leading-relaxed">
+                                Use columns <span className="font-mono font-bold text-slate-700 dark:text-slate-200">rollnumber</span> and <span className="font-mono font-bold text-slate-700 dark:text-slate-200">status</span>. Allowed status codes: <span className="font-mono font-bold">P</span> (Present), <span className="font-mono font-bold">A</span> (Absent), <span className="font-mono font-bold">L</span> (Late), <span className="font-mono font-bold">O</span> (On Duty). Holiday (<span className="font-mono font-bold">H</span>) applies at the session level and cannot be imported per student.
                             </p>
                             <button
                                 onClick={handleDownloadTemplate}
@@ -196,9 +217,23 @@ export default function ImportAttendanceModal({
                         {/* Status Messaging */}
                         <div className="space-y-4">
                             {error && (
-                                <div className="w-full flex items-start gap-3 text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-900/20 border border-rose-100 dark:border-rose-800/50 rounded-xl px-4 py-3 animate-in slide-in-from-top-2">
-                                    <AlertCircle size={16} className="shrink-0" />
-                                    <p>{error}</p>
+                                <div className="w-full flex flex-col gap-2 text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-900/20 border border-rose-100 dark:border-rose-800/50 rounded-xl px-4 py-3 animate-in slide-in-from-top-2">
+                                    <div className="flex items-start gap-3">
+                                        <AlertCircle size={16} className="shrink-0 mt-0.5" />
+                                        <p>{error}</p>
+                                    </div>
+                                    {rowErrors.length > 0 && (
+                                        <ul className="list-disc pl-8 space-y-1 text-[11px] font-medium max-h-28 overflow-y-auto">
+                                            {rowErrors.slice(0, 10).map((item, idx) => (
+                                                <li key={`${item.row}-${idx}`}>
+                                                    Row {item.row}: {item.reason}
+                                                </li>
+                                            ))}
+                                            {rowErrors.length > 10 && (
+                                                <li>...and {rowErrors.length - 10} more row error(s)</li>
+                                            )}
+                                        </ul>
+                                    )}
                                 </div>
                             )}
 

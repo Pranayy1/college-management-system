@@ -1,16 +1,29 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useOutletContext } from "react-router-dom";
 import api from "../../utils/api";
 import ImportAttendanceModal from "./ImportAttendanceModal";
 import ConfirmSaveModal from "../../components/modals/ConfirmSaveModal";
+import ConfirmDeleteModal from "../../components/modals/ConfirmDeleteModal";
+import AttendanceGridTable from "../../components/attendance/AttendanceGridTable";
 import {
-    CheckSquare,
-    Filter,
-    RotateCcw,
-    Save,
-    AlertCircle,
-    ListChecks,
-    CheckCircle2,
-    FileUp
+  AttendanceHolidayBanner,
+  AttendanceStatusCapsule
+} from "../../components/attendance/AttendanceStatusControls";
+import {
+  VALID_STUDENT_STATUSES,
+  buildAttendancePayloadRecords,
+  buildDefaultAttendanceMap,
+  summarizeAttendanceStatuses
+} from "../../utils/attendanceStatus";
+import {
+  CheckSquare,
+  Filter,
+  RotateCcw,
+  Save,
+  AlertCircle,
+  ListChecks,
+  CheckCircle2,
+  FileUp
 } from "lucide-react";
 
 export default function FacultyTakeAttendance() {
@@ -21,15 +34,16 @@ export default function FacultyTakeAttendance() {
   const [existingDates, setExistingDates] = useState([]);
 
   const [selectedSubject, setSelectedSubject] = useState("");
-  const [markMode, setMarkMode] = useState("present");
-  const [checkedStudents, setCheckedStudents] = useState({});
+  const [attendanceByStudent, setAttendanceByStudent] = useState({});
 
   const [loadingSubjects, setLoadingSubjects] = useState(true);
   const [loadingStudents, setLoadingStudents] = useState(false);
 
   const [showImportModal, setShowImportModal] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [holidayModalMode, setHolidayModalMode] = useState(null); // "mark" | "remove" | null
   const [savingAttendance, setSavingAttendance] = useState(false);
+  const [savingHoliday, setSavingHoliday] = useState(false);
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -74,7 +88,7 @@ export default function FacultyTakeAttendance() {
   useEffect(() => {
     if (!selectedCourse || !selectedSem) {
       setStudents([]);
-      setCheckedStudents({});
+      setAttendanceByStudent({});
       return;
     }
     const fetchStudents = async () => {
@@ -86,11 +100,13 @@ export default function FacultyTakeAttendance() {
           `/api/attendance/students?course=${selectedCourse}&sem=${selectedSem}`,
           { headers: { Authorization: `Bearer ${token}` } }
         );
-        setStudents(res.data || []);
-        setCheckedStudents({});
+        const loadedStudents = res.data || [];
+        setStudents(loadedStudents);
+        setAttendanceByStudent(buildDefaultAttendanceMap(loadedStudents, "A"));
       } catch (err) {
         console.error("Students fetch error:", err);
         setStudents([]);
+        setAttendanceByStudent({});
         setError("Failed to load students.");
       } finally {
         setLoadingStudents(false);
@@ -99,57 +115,113 @@ export default function FacultyTakeAttendance() {
     fetchStudents();
   }, [selectedCourse, selectedSem, token]);
 
-  useEffect(() => {
+  const fetchDates = useCallback(async () => {
     if (!selectedSubject || !selectedCourse || !selectedSem) {
       setExistingDates([]);
       return;
     }
-    const fetchDates = async () => {
-      try {
-        const res = await api.get(
-          `/api/attendance/dates?subjectcode=${selectedSubject}&courcecode=${selectedCourse}&semoryear=${selectedSem}`,
-          { headers: { Authorization: `Bearer ${token}` } }
-        );
-        setExistingDates((res.data || []).map((item) => item.date));
-      } catch (err) {
-        console.error("Existing dates fetch error:", err);
-        setExistingDates([]);
-      }
-    };
-    fetchDates();
+    try {
+      const res = await api.get(
+        `/api/attendance/dates?subjectcode=${selectedSubject}&courcecode=${selectedCourse}&semoryear=${selectedSem}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      setExistingDates(
+        (res.data || []).map((item) => ({
+          date: String(item.date).slice(0, 10),
+          is_holiday: Boolean(item.is_holiday),
+        }))
+      );
+    } catch (err) {
+      console.error("Existing dates fetch error:", err);
+      setExistingDates([]);
+    }
   }, [selectedSubject, selectedCourse, selectedSem, token]);
 
-  const toggleStudent = (id) => {
-    setCheckedStudents((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
+  useEffect(() => {
+    fetchDates();
+  }, [fetchDates]);
+
+  const todaySession = useMemo(() => {
+    return existingDates.find((item) => item.date === todayDate) || null;
+  }, [existingDates, todayDate]);
+
+  const isHoliday = Boolean(todaySession?.is_holiday);
+  const hasTodayRegularSession = Boolean(todaySession && !todaySession.is_holiday);
+
+  const statusCounts = useMemo(
+    () => summarizeAttendanceStatuses(students, attendanceByStudent),
+    [students, attendanceByStudent]
+  );
+
+  const setStudentStatus = useCallback((studentId, status) => {
+    if (!VALID_STUDENT_STATUSES.has(status)) return;
+    setAttendanceByStudent((prev) => ({ ...prev, [studentId]: status }));
+  }, []);
+
+  const fillRangeStatus = useCallback((studentIds, status) => {
+    if (!VALID_STUDENT_STATUSES.has(status) || !studentIds.length) return;
+    setAttendanceByStudent((prev) => {
+      const next = { ...prev };
+      studentIds.forEach((id) => {
+        next[id] = status;
+      });
+      return next;
+    });
+  }, []);
+
+  const handleMarkAll = useCallback((status) => {
+    if (!VALID_STUDENT_STATUSES.has(status)) return;
+    setAttendanceByStudent(buildDefaultAttendanceMap(students, status));
+  }, [students]);
+
+  useEffect(() => {
+    if (!showConfirmModal && !holidayModalMode && !showImportModal) return;
+    const handleKeyDown = (event) => {
+      if (event.key !== "Escape") return;
+      if (showConfirmModal && !savingAttendance) {
+        event.preventDefault();
+        setShowConfirmModal(false);
+      } else if (holidayModalMode && !savingHoliday) {
+        event.preventDefault();
+        setHolidayModalMode(null);
+      } else if (showImportModal) {
+        event.preventDefault();
+        setShowImportModal(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showConfirmModal, savingAttendance, holidayModalMode, savingHoliday, showImportModal]);
+
+  const resetAll = useCallback(() => {
+    setSelectedSubject("");
+    setAttendanceByStudent({});
+    setStudents([]);
+    setExistingDates([]);
+    setError("");
+    setSuccess("");
+  }, []);
 
   const saveAttendance = async () => {
     if (!selectedSubject || !selectedCourse || !selectedSem) {
       setError("Please select a subject.");
       return;
     }
-    if (existingDates.includes(todayDate)) {
+    if (isHoliday) {
+      setError("Today's session is marked as a Holiday. Remove Holiday before saving attendance.");
+      return;
+    }
+    if (hasTodayRegularSession) {
       setError("Today's attendance has already been taken for this subject.");
       setTimeout(() => {
-        setSelectedSubject("");
-        setMarkMode("present");
-        setCheckedStudents({});
-        setStudents([]);
-        setExistingDates([]);
-        setError("");
+        resetAll();
       }, 1500);
       return;
     }
     try {
       setSavingAttendance(true);
       setShowConfirmModal(false);
-      const records = students.map((student) => {
-        const isChecked = !!checkedStudents[student.student_id];
-        return {
-          student_id: student.student_id,
-          present: markMode === "present" ? (isChecked ? 1 : 0) : (isChecked ? 0 : 1),
-        };
-      });
+      const records = buildAttendancePayloadRecords(students, attendanceByStudent);
       await api.post(
         "/api/attendance",
         {
@@ -164,12 +236,7 @@ export default function FacultyTakeAttendance() {
       setSuccess("Attendance saved successfully for today.");
       setError("");
       setTimeout(() => {
-        setSelectedSubject("");
-        setMarkMode("present");
-        setCheckedStudents({});
-        setStudents([]);
-        setExistingDates([]);
-        setSuccess("");
+        resetAll();
       }, 1200);
     } catch (err) {
       console.error("Save attendance error:", err);
@@ -179,8 +246,59 @@ export default function FacultyTakeAttendance() {
     }
   };
 
+  const handleConfirmHolidayToggle = async () => {
+    if (!selectedSubject || !selectedCourse || !selectedSem) return;
+    const targetIsHoliday = holidayModalMode === "mark";
+    try {
+      setSavingHoliday(true);
+      const res = await api.patch(
+        "/api/attendance/holiday",
+        {
+          subjectcode: selectedSubject,
+          date: todayDate,
+          courcecode: selectedCourse,
+          semoryear: Number(selectedSem),
+          is_holiday: targetIsHoliday,
+        },
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      setHolidayModalMode(null);
+      setError("");
+      setAttendanceByStudent(buildDefaultAttendanceMap(students, "A"));
+      await fetchDates();
+      setSuccess(
+        res.data?.message ||
+          (targetIsHoliday ? "Today's session marked as Holiday." : "Holiday removed for today's session.")
+      );
+    } catch (err) {
+      console.error("Holiday toggle error:", err);
+      setHolidayModalMode(null);
+      setError(err?.response?.data?.message || "Failed to update holiday status.");
+    } finally {
+      setSavingHoliday(false);
+    }
+  };
+
   const isReady = selectedSubject && selectedCourse && selectedSem;
-  const isFormReady = isReady && students.length > 0;
+  const isFormReady = isReady && students.length > 0 && !isHoliday;
+  const canSave = isFormReady && !hasTodayRegularSession && !savingAttendance;
+
+  const outletContext = useOutletContext();
+  const registerShortcutActions = outletContext?.registerShortcutActions;
+
+  useEffect(() => {
+    if (!registerShortcutActions) return undefined;
+    registerShortcutActions({
+      "open-import-data": () => {
+        if (isReady && !isHoliday && !hasTodayRegularSession) {
+          setError("");
+          setSuccess("");
+          setShowImportModal(true);
+        }
+      },
+    });
+    return () => registerShortcutActions({});
+  }, [registerShortcutActions, isReady, isHoliday, hasTodayRegularSession]);
 
   return (
     <div className="min-h-full flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-300 font-sans">
@@ -201,7 +319,7 @@ export default function FacultyTakeAttendance() {
           <div className="flex items-center gap-2 sm:gap-4">
             <button
               onClick={() => { setError(""); setSuccess(""); setShowImportModal(true); }}
-              disabled={!isReady}
+              disabled={!isReady || isHoliday || hasTodayRegularSession}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10 rounded-md transition-colors disabled:opacity-30"
             >
               <FileUp className="w-3.5 h-3.5" />
@@ -211,15 +329,7 @@ export default function FacultyTakeAttendance() {
             <div className="h-4 w-px bg-slate-200 dark:bg-slate-700 hidden sm:block" />
 
             <button
-              onClick={() => {
-                setSelectedSubject("");
-                setMarkMode("present");
-                setCheckedStudents({});
-                setStudents([]);
-                setExistingDates([]);
-                setError("");
-                setSuccess("");
-              }}
+              onClick={resetAll}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -245,8 +355,14 @@ export default function FacultyTakeAttendance() {
             <p>{success}</p>
           </div>
         )}
+        {hasTodayRegularSession && (
+          <div className="flex items-center gap-3 p-4 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 rounded-xl text-amber-800 dark:text-amber-300 text-sm font-semibold">
+            <AlertCircle className="w-5 h-5 flex-shrink-0" />
+            <p>Today&apos;s attendance has already been taken for this subject. Use Edit Attendance to update today&apos;s records, or mark today as a Holiday below.</p>
+          </div>
+        )}
 
-        {/* ── STEP 1: ALWAYS VISIBLE — Subject + Mark Mode ── */}
+        {/* ── STEP 1: Subject ── */}
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-4 sm:p-6 transition-all">
           <div className="flex items-center gap-2 mb-4">
             <Filter className="w-4 h-4 text-blue-500" />
@@ -255,47 +371,28 @@ export default function FacultyTakeAttendance() {
             </h2>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Subject */}
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold uppercase text-slate-400 dark:text-slate-500 ml-1 tracking-wider">
-                Subject
-              </label>
-              <select
-                value={selectedSubject}
-                onChange={(e) => {
-                  setSelectedSubject(e.target.value);
-                  setCheckedStudents({});
-                  setError("");
-                  setSuccess("");
-                }}
-                disabled={loadingSubjects}
-                className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-sm text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all cursor-pointer disabled:opacity-40"
-              >
-                <option value="">{loadingSubjects ? "Loading..." : "Subject..."}</option>
-                {assignedSubjects.map((sub, index) => (
-                  <option key={`${sub.subjectcode}-${index}`} value={sub.subjectcode}>
-                    {sub.subjectname}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Mark Mode */}
-            <div className="space-y-1">
-              <label className="text-[10px] font-bold uppercase text-slate-400 dark:text-slate-500 ml-1 tracking-wider">
-                Attendance Mode
-              </label>
-              <select
-                value={markMode}
-                onChange={(e) => setMarkMode(e.target.value)}
-                disabled={!selectedSubject}
-                className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-sm font-semibold text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all cursor-pointer disabled:opacity-40"
-              >
-                <option value="present">Check = Present</option>
-                <option value="absent">Check = Absent</option>
-              </select>
-            </div>
+          <div className="space-y-1">
+            <label className="text-[10px] font-bold uppercase text-slate-400 dark:text-slate-500 ml-1 tracking-wider">
+              Subject
+            </label>
+            <select
+              value={selectedSubject}
+              onChange={(e) => {
+                setSelectedSubject(e.target.value);
+                setAttendanceByStudent({});
+                setError("");
+                setSuccess("");
+              }}
+              disabled={loadingSubjects}
+              className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-sm text-slate-900 dark:text-slate-100 outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all cursor-pointer disabled:opacity-40"
+            >
+              <option value="">{loadingSubjects ? "Loading..." : "Subject..."}</option>
+              {assignedSubjects.map((sub, index) => (
+                <option key={`${sub.subjectcode}-${index}`} value={sub.subjectcode}>
+                  {sub.subjectname}
+                </option>
+              ))}
+            </select>
           </div>
         </section>
 
@@ -345,74 +442,37 @@ export default function FacultyTakeAttendance() {
               <p className="text-sm text-slate-500 dark:text-slate-400">Loading students...</p>
             </div>
           ) : (
-            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <div className="space-y-4">
+              <AttendanceStatusCapsule
+                counts={isHoliday ? null : statusCounts}
+                isHoliday={isHoliday}
+                canModifySession={true}
+                onMarkAll={!hasTodayRegularSession ? handleMarkAll : null}
+                onRequestHolidayToggle={() => setHolidayModalMode(isHoliday ? "remove" : "mark")}
+                savingHoliday={savingHoliday}
+              />
 
-              {/* Table header */}
-              <div className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50">
-                <table className="w-full table-fixed">
-                  <thead>
-                    <tr>
-                      <th className="w-[30%] sm:w-[25%] px-4 sm:px-6 py-4 text-left text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">
-                        Roll No
-                      </th>
-                      <th className="w-[50%] sm:w-[50%] px-2 sm:px-4 py-4 text-left text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">
-                        Student Name
-                      </th>
-                      <th className="w-[20%] sm:w-[25%] px-4 sm:px-6 py-4 text-center text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">
-                        {markMode === "present" ? "Present" : "Absent"}
-                      </th>
-                    </tr>
-                  </thead>
-                </table>
-              </div>
-
-              {/* Table body */}
-              <div className="w-full">
-                <table className="w-full table-fixed">
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                    {students.length === 0 ? (
-                      <tr>
-                        <td colSpan="3" className="px-6 py-12 text-center text-slate-500 dark:text-slate-400 text-sm">
-                          No students enrolled in this selection.
-                        </td>
-                      </tr>
-                    ) : (
-                      students.map((student, idx) => (
-                        <tr
-                          key={student.student_id}
-                          className={`${
-                            idx % 2 === 0 ? "bg-transparent" : "bg-slate-50/50 dark:bg-slate-800/20"
-                          } hover:bg-blue-50/50 dark:hover:bg-blue-500/5 transition-colors cursor-pointer`}
-                          onClick={() => toggleStudent(student.student_id)}
-                        >
-                          <td className="w-[30%] sm:w-[25%] px-4 sm:px-6 py-4">
-                            <div className="text-[11px] sm:text-xs font-mono font-bold text-slate-600 dark:text-slate-400 truncate">
-                              {student.rollnumber}
-                            </div>
-                          </td>
-                          <td className="w-[50%] sm:w-[50%] px-2 sm:px-4 py-4">
-                            <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                              {student.firstname} {student.lastname}
-                            </div>
-                          </td>
-                          <td
-                            className="w-[20%] sm:w-[25%] px-4 sm:px-6 py-4 text-center"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={!!checkedStudents[student.student_id]}
-                              onChange={() => toggleStudent(student.student_id)}
-                              className="h-5 w-5 rounded border-slate-300 dark:border-slate-600 text-blue-600 bg-white dark:bg-slate-900 focus:ring-blue-500 dark:focus:ring-blue-500/50 cursor-pointer transition-colors"
-                            />
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+              {isHoliday ? (
+                <AttendanceHolidayBanner
+                  date={todayDate}
+                  canModifySession={true}
+                  onRemoveHoliday={() => setHolidayModalMode("remove")}
+                  savingHoliday={savingHoliday}
+                />
+              ) : (
+                <AttendanceGridTable
+                  students={students}
+                  attendanceByStudent={attendanceByStudent}
+                  onStatusChange={setStudentStatus}
+                  onFillRange={fillRangeStatus}
+                  onRequestSave={() => {
+                    if (canSave) setShowConfirmModal(true);
+                  }}
+                  editable={!hasTodayRegularSession}
+                  accent="blue"
+                />
+              )}
+            </div>
           )
         ) : (
           /* Empty state */
@@ -440,7 +500,7 @@ export default function FacultyTakeAttendance() {
             </div>
             <button
               onClick={() => setShowConfirmModal(true)}
-              disabled={!isReady || students.length === 0 || savingAttendance}
+              disabled={!canSave}
               className="w-full sm:w-auto px-8 py-3 rounded-xl text-sm font-bold shadow-sm transition-all active:scale-95 flex items-center justify-center gap-2 bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed"
             >
               <Save className="w-4 h-4" />
@@ -462,14 +522,10 @@ export default function FacultyTakeAttendance() {
           onImportSuccess={() => {
             setSuccess("Attendance imported successfully.");
             setError("");
+            fetchDates();
             setTimeout(() => {
-              setSelectedSubject("");
-              setMarkMode("present");
-              setCheckedStudents({});
-              setStudents([]);
-              setExistingDates([]);
-              setSuccess("");
               setShowImportModal(false);
+              resetAll();
             }, 1500);
           }}
         />
@@ -483,6 +539,25 @@ export default function FacultyTakeAttendance() {
         loading={savingAttendance}
         onCancel={() => setShowConfirmModal(false)}
         onConfirm={saveAttendance}
+      />
+
+      <ConfirmDeleteModal
+        show={holidayModalMode === "mark"}
+        title="Mark Session as Holiday"
+        message={`Mark ${todayDate} as a Holiday for ${selectedSubject}? Any student attendance rows for today's session will be deleted, and this date will be excluded from attendance totals.`}
+        loading={savingHoliday}
+        onCancel={() => setHolidayModalMode(null)}
+        onConfirm={handleConfirmHolidayToggle}
+      />
+
+      <ConfirmSaveModal
+        show={holidayModalMode === "remove"}
+        title="Remove Holiday Status"
+        message={`Remove Holiday status for ${todayDate}? This converts today's session into an ordinary empty session without restoring previous attendance rows.`}
+        confirmText="Remove Holiday"
+        loading={savingHoliday}
+        onCancel={() => setHolidayModalMode(null)}
+        onConfirm={handleConfirmHolidayToggle}
       />
     </div>
   );
