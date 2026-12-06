@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useOutletContext } from "react-router-dom";
 import api from "../../utils/api";
 import ConfirmSaveModal from "../../components/modals/ConfirmSaveModal";
 import ImportMarksModal from "./ImportMarksModal";
 import Alert from "../../components/ui/Alert";
+import { useMarksGrid } from "../../hooks/useMarksGrid";
+import { sanitizeMarkValue, validateMarksSubmission } from "../../utils/marksGrid";
 import { 
   ListChecks, 
   Save, 
@@ -80,9 +83,10 @@ export default function FacultyEnterMarks() {
   }, [selectedCourse, selectedSem, token]);
 
   const handleMarkChange = (rollnumber, field, value) => {
+    const sanitized = sanitizeMarkValue(value);
     setMarks((prev) => ({
       ...prev,
-      [rollnumber]: { ...prev[rollnumber], [field]: value },
+      [rollnumber]: { ...prev[rollnumber], [field]: sanitized },
     }));
   };
 
@@ -94,28 +98,77 @@ export default function FacultyEnterMarks() {
     setSuccess("");
   };
 
-  const handleOpenSaveModal = () => {
-    if (!selectedSubjectObj) return;
+  const hasPractical = Number(selectedSubjectObj?.practicalmarks || 0) > 0;
+  const maxTheory = selectedSubjectObj?.theorymarks ?? 100;
+  const maxPractical = selectedSubjectObj?.practicalmarks ?? 0;
 
-    for (const student of students) {
-      if ((marks[student.rollnumber]?.theory ?? "") === "") {
-        setError(`Enter theory marks for ${student.firstname} ${student.lastname}.`);
-        return;
-      }
+  const handleOpenSaveModal = useCallback(() => {
+    if (!selectedSubjectObj || students.length === 0) return;
 
-      if (
-        Number(selectedSubjectObj.practicalmarks || 0) > 0 &&
-        (marks[student.rollnumber]?.practical ?? "") === ""
-      ) {
-        setError(`Enter practical marks for ${student.firstname} ${student.lastname}.`);
-        return;
-      }
+    const validation = validateMarksSubmission({
+      students,
+      marks,
+      maxTheory,
+      maxPractical,
+      hasPractical,
+      requirePractical: hasPractical,
+    });
+
+    if (!validation.valid) {
+      setError(validation.message);
+      return;
     }
 
     setError("");
     setSuccess("");
     setShowSaveModal(true);
-  };
+  }, [selectedSubjectObj, students, marks, maxTheory, maxPractical, hasPractical]);
+
+  const {
+    registerInputRef,
+    handleCellFocus,
+    handleCellKeyDown,
+    handleCellPaste,
+    isCellInSelection
+  } = useMarksGrid({
+    students,
+    marks,
+    setMarks,
+    hasPractical,
+    maxTheory,
+    maxPractical,
+    onRequestSave: handleOpenSaveModal,
+    onValidationError: (msg) => setError(msg),
+  });
+
+  const isReady = selectedSubject && selectedCourse && selectedSem;
+
+  const outletContext = useOutletContext();
+  const registerShortcutActions = outletContext?.registerShortcutActions;
+
+  useEffect(() => {
+    if (!registerShortcutActions) return undefined;
+    registerShortcutActions({
+      "open-import-data": () => {
+        if (isReady) {
+          setShowImportModal(true);
+        }
+      },
+    });
+    return () => registerShortcutActions({});
+  }, [registerShortcutActions, isReady]);
+
+  useEffect(() => {
+    if (!showSaveModal && !showImportModal) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      if (showSaveModal && !savingMarks) setShowSaveModal(false);
+      else if (showImportModal) setShowImportModal(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showSaveModal, savingMarks, showImportModal]);
 
   const saveMarks = async () => {
     try {
@@ -123,9 +176,9 @@ export default function FacultyEnterMarks() {
       const subjectHasPractical = Number(selectedSubjectObj?.practicalmarks || 0) > 0;
       const records = students.map((student) => ({
         rollnumber: student.rollnumber,
-        theorymarks: marks[student.rollnumber]?.theory || 0,
+        theorymarks: marks[student.rollnumber]?.theory ?? 0,
         practicalmarks: subjectHasPractical
-          ? marks[student.rollnumber]?.practical || 0
+          ? (marks[student.rollnumber]?.practical ?? 0)
           : 0,
       }));
 
@@ -150,8 +203,6 @@ export default function FacultyEnterMarks() {
       setSavingMarks(false);
     }
   };
-
-  const isReady = selectedSubject && selectedCourse && selectedSem;
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans transition-colors duration-300">
@@ -256,31 +307,70 @@ export default function FacultyEnterMarks() {
               </div>
             </div>
             
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/60">
-              {students.map((student) => (
-                <div key={student.rollnumber} className="px-6 py-4 flex items-center justify-between hover:bg-indigo-50 dark:hover:bg-indigo-500/5 transition-colors">
-                  <div className="flex flex-col">
-                    <span className="text-xs font-mono font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-tight">{student.rollnumber}</span>
-                    <span className="text-sm font-semibold text-slate-900 dark:text-slate-200">{student.firstname} {student.lastname}</span>
-                  </div>
-                  <div className="flex gap-6 items-center">
-                    <input
-                      type="number"
-                      value={marks[student.rollnumber]?.theory || ""}
-                      onChange={(e) => handleMarkChange(student.rollnumber, "theory", e.target.value)}
-                      className="w-20 px-2 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-sm text-center font-bold text-slate-900 dark:text-white outline-none focus:border-indigo-500 transition-colors"
-                    />
-                    {Number(selectedSubjectObj?.practicalmarks || 0) > 0 && (
+            <div data-shortcut-grid="marks" role="grid" aria-label="Faculty marks entry grid" className="divide-y divide-slate-100 dark:divide-slate-800/60">
+              {students.map((student, idx) => {
+                const theoryVal = marks[student.rollnumber]?.theory ?? "";
+                const practicalVal = marks[student.rollnumber]?.practical ?? "";
+                const isTheoryErr = theoryVal !== "" && Number(theoryVal) > Number(maxTheory);
+                const isPractErr = practicalVal !== "" && Number(practicalVal) > Number(maxPractical);
+
+                return (
+                  <div key={student.rollnumber} data-row-index={idx} data-student-id={student.rollnumber} className="px-6 py-4 flex items-center justify-between hover:bg-indigo-50 dark:hover:bg-indigo-500/5 transition-colors">
+                    <div className="flex flex-col">
+                      <span className="text-xs font-mono font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-tight">{student.rollnumber}</span>
+                      <span className="text-sm font-semibold text-slate-900 dark:text-slate-200">{student.firstname} {student.lastname}</span>
+                    </div>
+                    <div className="flex gap-6 items-center">
                       <input
+                        ref={registerInputRef(idx, 0)}
                         type="number"
-                        value={marks[student.rollnumber]?.practical || ""}
-                        onChange={(e) => handleMarkChange(student.rollnumber, "practical", e.target.value)}
-                        className="w-20 px-2 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-sm text-center font-bold text-slate-900 dark:text-white outline-none focus:border-indigo-500 transition-colors"
+                        min={0}
+                        max={maxTheory}
+                        data-row-index={idx}
+                        data-student-id={student.rollnumber}
+                        data-column-index={0}
+                        aria-label={`Theory marks for ${student.firstname} ${student.lastname}`}
+                        value={theoryVal}
+                        onChange={(e) => handleMarkChange(student.rollnumber, "theory", e.target.value)}
+                        onKeyDown={(e) => handleCellKeyDown(e, idx, 0, student)}
+                        onFocus={(e) => handleCellFocus(e, idx, 0, theoryVal)}
+                        onPaste={(e) => handleCellPaste(e, idx, 0)}
+                        className={`w-20 px-2 py-2 bg-slate-50 dark:bg-slate-950 border rounded-lg text-sm text-center font-bold text-slate-900 dark:text-white outline-none transition-colors ${
+                          isTheoryErr
+                            ? "border-red-500 ring-2 ring-red-500/40 text-red-600"
+                            : isCellInSelection(idx, 0)
+                              ? "border-indigo-500 ring-2 ring-indigo-500/30 bg-indigo-50/40 dark:bg-indigo-500/10"
+                              : "border-slate-200 dark:border-slate-800 focus:border-indigo-500"
+                        }`}
                       />
-                    )}
+                      {hasPractical && (
+                        <input
+                          ref={registerInputRef(idx, 1)}
+                          type="number"
+                          min={0}
+                          max={maxPractical}
+                          data-row-index={idx}
+                          data-student-id={student.rollnumber}
+                          data-column-index={1}
+                          aria-label={`Practical marks for ${student.firstname} ${student.lastname}`}
+                          value={practicalVal}
+                          onChange={(e) => handleMarkChange(student.rollnumber, "practical", e.target.value)}
+                          onKeyDown={(e) => handleCellKeyDown(e, idx, 1, student)}
+                          onFocus={(e) => handleCellFocus(e, idx, 1, practicalVal)}
+                          onPaste={(e) => handleCellPaste(e, idx, 1)}
+                          className={`w-20 px-2 py-2 bg-slate-50 dark:bg-slate-950 border rounded-lg text-sm text-center font-bold text-slate-900 dark:text-white outline-none transition-colors ${
+                            isPractErr
+                              ? "border-red-500 ring-2 ring-red-500/40 text-red-600"
+                              : isCellInSelection(idx, 1)
+                                ? "border-indigo-500 ring-2 ring-indigo-500/30 bg-indigo-50/40 dark:bg-indigo-500/10"
+                                : "border-slate-200 dark:border-slate-800 focus:border-indigo-500"
+                          }`}
+                        />
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}

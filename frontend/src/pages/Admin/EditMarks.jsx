@@ -1,8 +1,10 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import api from "../../utils/api";
 import ConfirmSaveModal from "../../components/modals/ConfirmSaveModal.jsx";
 import ConfirmDeleteModal from "../../components/modals/ConfirmDeleteModal.jsx";
 import Toast from "../../components/ui/Toast.jsx";
+import { useMarksGrid } from "../../hooks/useMarksGrid.js";
+import { sanitizeMarkValue, validateMarksSubmission } from "../../utils/marksGrid.js";
 import {
     Edit3,
     Filter,
@@ -46,26 +48,6 @@ const EditMarks = () => {
         setMarks({});
         setError("");
     };
-
-    /* ================= UX HELPERS (PRESERVED) ================= */
-    const preventSymbols = (e) => {
-        if ([46, 8, 9, 27, 13].indexOf(e.keyCode) !== -1 || (e.keyCode >= 35 && e.keyCode <= 39)) return;
-        if ((e.shiftKey || (e.keyCode < 48 || e.keyCode > 57)) && (e.keyCode < 96 || e.keyCode > 105)) e.preventDefault();
-    };
-
-    const handleEnterMove = (e) => {
-        const table = e.target.closest("table");
-        const inputs = Array.from(table.querySelectorAll("input[type='number']"));
-        const index = inputs.indexOf(e.target);
-        if (e.key === "Enter") {
-            e.preventDefault();
-            if (inputs[index + 1]) { inputs[index + 1].focus(); inputs[index + 1].select(); }
-        }
-        if (e.key === "ArrowDown") if (inputs[index + 1]) inputs[index + 1].focus();
-        if (e.key === "ArrowUp") if (inputs[index - 1]) inputs[index - 1].focus();
-    };
-
-    const handleFocus = (e) => e.target.select();
 
     /* ================= DATA FETCHING (PRESERVED) ================= */
     useEffect(() => {
@@ -130,23 +112,59 @@ const EditMarks = () => {
     };
 
     const handleMarkChange = (roll, field, value) => {
-        const sanitizedValue = value === "" ? "" : Math.max(0, parseInt(value, 10));
+        const sanitizedValue = sanitizeMarkValue(value);
         setMarks(prev => ({ ...prev, [roll]: { ...prev[roll], [field]: sanitizedValue } }));
     };
 
+    const hasPractical = Number(subjectDetails?.practicalmarks || 0) > 0;
+
     /* ================= ACTIONS ================= */
-    const handleOpenModal = () => {
+    const handleOpenModal = useCallback(() => {
         if (!subjectDetails || students.length === 0) return;
-        for (const student of students) {
-            const roll = student.rollnumber;
-            const m = marks[roll];
-            if (!m || m.theory === "" || (Number(subjectDetails.practicalmarks) > 0 && m.practical === "")) {
-                setToast({ type: "error", message: `Missing data for ${student.firstname}` });
-                return;
-            }
+        const validation = validateMarksSubmission({
+            students,
+            marks,
+            maxTheory: subjectDetails?.theorymarks,
+            maxPractical: subjectDetails?.practicalmarks,
+            hasPractical,
+            requirePractical: true
+        });
+        if (!validation.valid) {
+            setToast({ type: "error", message: validation.message });
+            return;
         }
         setShowSaveModal(true);
-    };
+    }, [subjectDetails, students, marks, hasPractical]);
+
+    const {
+        registerInputRef,
+        handleCellFocus,
+        handleCellKeyDown,
+        handleCellPaste,
+        isCellInSelection
+    } = useMarksGrid({
+        students,
+        marks,
+        setMarks,
+        hasPractical,
+        maxTheory: subjectDetails?.theorymarks,
+        maxPractical: subjectDetails?.practicalmarks,
+        onRequestSave: handleOpenModal,
+        onValidationError: (msg) => setToast({ type: "error", message: msg })
+    });
+
+    useEffect(() => {
+        if (!showSaveModal && !showDeleteAllModal && !studentToDelete) return undefined;
+        const onKeyDown = (e) => {
+            if (e.key !== "Escape") return;
+            e.preventDefault();
+            if (showSaveModal) setShowSaveModal(false);
+            else if (studentToDelete) setStudentToDelete(null);
+            else if (showDeleteAllModal) setShowDeleteAllModal(false);
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [showSaveModal, showDeleteAllModal, studentToDelete]);
 
     const deleteMarks = async (rollnumber) => {
         try {
@@ -185,10 +203,8 @@ const EditMarks = () => {
             await api.put("/api/marks/update", { course: selectedCourse, sem: Number(selectedSem), subject: selectedSubject, marks: records }, { headers: { Authorization: `Bearer ${token}` } });
             setToast({ type: "success", message: "Marks updated successfully!" });
             setShowSaveModal(false);
-        } catch { setToast({ type: "error", message: "Synchronization failed." }); }
+        } catch (err) { setToast({ type: "error", message: err?.response?.data?.message || "Synchronization failed." }); }
     };
-
-    const hasPractical = subjectDetails?.practicalmarks > 0;
 
     return (
         <div className="min-h-full flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-300 font-sans">
@@ -263,36 +279,46 @@ const EditMarks = () => {
                             </table>
                         </div>
                         <div className="w-full">
-                            <table className="w-full table-fixed">
+                            <table data-shortcut-grid="marks" role="grid" aria-label="Edit marks grid" className="w-full table-fixed">
                                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
                                 {students.map((student, idx) => {
                                     const theoryVal = marks[student.rollnumber]?.theory;
                                     const practicalVal = marks[student.rollnumber]?.practical;
                                     const total = (Number(theoryVal) || 0) + (Number(practicalVal) || 0);
 
-                                    const isTheoryErr = Number(theoryVal) > subjectDetails?.theorymarks;
-                                    const isPractErr = Number(practicalVal) > subjectDetails?.practicalmarks;
+                                    const isTheoryErr = theoryVal !== "" && theoryVal !== undefined && Number(theoryVal) > subjectDetails?.theorymarks;
+                                    const isPractErr = practicalVal !== "" && practicalVal !== undefined && Number(practicalVal) > subjectDetails?.practicalmarks;
 
                                     return (
-                                        <tr key={student.rollnumber} className={`${idx % 2 === 0 ? 'bg-transparent' : 'bg-slate-50/50 dark:bg-slate-800/20'} hover:bg-indigo-50/50 dark:hover:bg-indigo-500/5 transition-colors`}>
+                                        <tr key={student.rollnumber} data-row-index={idx} data-student-id={student.rollnumber} className={`${idx % 2 === 0 ? 'bg-transparent' : 'bg-slate-50/50 dark:bg-slate-800/20'} hover:bg-indigo-50/50 dark:hover:bg-indigo-500/5 transition-colors`}>
                                             <td className={`${hasPractical ? 'w-[35%]' : 'w-[45%]'} px-4 sm:px-6 py-4`}>
                                                 <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">{student.firstname} {student.lastname}</div>
                                                 <div className="text-[10px] text-slate-500 font-mono mt-0.5 truncate">{student.rollnumber}</div>
                                             </td>
-                                            <td className={`${hasPractical ? 'w-[20%]' : 'w-[25%]'} px-2 py-4 text-center align-middle`}>
-                                                <input type="number" value={theoryVal ?? ""}
+                                            <td data-row-index={idx} data-student-id={student.rollnumber} data-column-index={0} className={`${hasPractical ? 'w-[20%]' : 'w-[25%]'} px-2 py-4 text-center align-middle`}>
+                                                <input ref={registerInputRef(idx, 0)} type="number" min={0} max={subjectDetails?.theorymarks ?? undefined}
+                                                       data-row-index={idx} data-student-id={student.rollnumber} data-column-index={0}
+                                                       aria-label={`Theory marks for ${student.firstname} ${student.lastname}`}
+                                                       value={theoryVal ?? ""}
                                                        onChange={(e) => handleMarkChange(student.rollnumber, "theory", e.target.value)}
-                                                       onKeyDown={(e) => { preventSymbols(e); handleEnterMove(e); }} onFocus={handleFocus}
+                                                       onKeyDown={(e) => handleCellKeyDown(e, idx, 0, student)}
+                                                       onFocus={(e) => handleCellFocus(e, idx, 0, theoryVal)}
+                                                       onPaste={(e) => handleCellPaste(e, idx, 0)}
                                                        className={`w-full max-w-[65px] sm:max-w-[80px] mx-auto px-1 py-1.5 bg-white dark:bg-slate-950 border rounded-md text-xs sm:text-sm text-center font-bold outline-none focus:ring-2 focus:ring-indigo-500/20 transition-all
-                                                                ${isTheoryErr ? 'border-red-500 ring-2 ring-red-500/50 text-red-600' : 'border-slate-200 dark:border-slate-800 focus:border-indigo-500'}`} />
+                                                                ${isTheoryErr ? 'border-red-500 ring-2 ring-red-500/50 text-red-600' : isCellInSelection(idx, 0) ? 'border-indigo-500 ring-2 ring-indigo-500/30 bg-indigo-50/40 dark:bg-indigo-500/10' : 'border-slate-200 dark:border-slate-800 focus:border-indigo-500'}`} />
                                             </td>
                                             {hasPractical && (
-                                                <td className="w-[20%] px-2 py-4 text-center align-middle">
-                                                    <input type="number" value={practicalVal ?? ""}
+                                                <td data-row-index={idx} data-student-id={student.rollnumber} data-column-index={1} className="w-[20%] px-2 py-4 text-center align-middle">
+                                                    <input ref={registerInputRef(idx, 1)} type="number" min={0} max={subjectDetails?.practicalmarks ?? undefined}
+                                                           data-row-index={idx} data-student-id={student.rollnumber} data-column-index={1}
+                                                           aria-label={`Practical marks for ${student.firstname} ${student.lastname}`}
+                                                           value={practicalVal ?? ""}
                                                            onChange={(e) => handleMarkChange(student.rollnumber, "practical", e.target.value)}
-                                                           onKeyDown={(e) => { preventSymbols(e); handleEnterMove(e); }} onFocus={handleFocus}
+                                                           onKeyDown={(e) => handleCellKeyDown(e, idx, 1, student)}
+                                                           onFocus={(e) => handleCellFocus(e, idx, 1, practicalVal)}
+                                                           onPaste={(e) => handleCellPaste(e, idx, 1)}
                                                            className={`w-full max-w-[65px] sm:max-w-[80px] mx-auto px-1 py-1.5 bg-white dark:bg-slate-950 border rounded-md text-xs sm:text-sm text-center font-bold outline-none focus:ring-2 focus:ring-indigo-500/20 transition-all
-                                                                    ${isPractErr ? 'border-red-500 ring-2 ring-red-500/50 text-red-600' : 'border-slate-200 dark:border-slate-800 focus:border-indigo-500'}`} />
+                                                                    ${isPractErr ? 'border-red-500 ring-2 ring-red-500/50 text-red-600' : isCellInSelection(idx, 1) ? 'border-indigo-500 ring-2 ring-indigo-500/30 bg-indigo-50/40 dark:bg-indigo-500/10' : 'border-slate-200 dark:border-slate-800 focus:border-indigo-500'}`} />
                                                 </td>
                                             )}
                                             <td className="hidden sm:table-cell w-[10%] px-4 py-4 text-center align-middle">

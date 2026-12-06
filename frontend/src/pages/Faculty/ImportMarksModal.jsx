@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { 
     X, FileDown, Upload, AlertCircle, FileSpreadsheet, 
     ArrowRight, Loader2, UploadCloud, CheckCircle2 
@@ -18,6 +18,17 @@ export default function ImportMarksModal({
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.key === "Escape" && !loading) {
+        event.preventDefault();
+        onClose?.();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [loading, onClose]);
 
   /* ================= DOWNLOAD LOGIC (CROSS-PLATFORM) ================= */
   const handleDownloadTemplate = async () => {
