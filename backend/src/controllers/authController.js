@@ -2,6 +2,10 @@ const db = require("../config/db");
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const { OAuth2Client } = require("google-auth-library");
+const {
+    getStudentPasswordStatus,
+    verifyPassword
+} = require("../utils/studentPasswordPolicy");
 
 const client = new OAuth2Client(
     process.env.GOOGLE_CLIENT_ID,
@@ -71,22 +75,24 @@ if (!user) {
         }
 
         // Check password (bcrypt OR plain text)
-        let isMatch = false;
-
-        if (user.password.startsWith("$2")) {
-            // bcrypt hash
-            isMatch = await bcrypt.compare(password, user.password);
-        } else {
-            // plain text fallback
-            isMatch = password === user.password;
-        }
+        const isMatch = await verifyPassword(password, user.password);
 
         if (!isMatch) {
             return res.status(401).json({ message: "Invalid credentials" });
         }
 
+        const passwordStatus =
+            role === "student"
+                ? getStudentPasswordStatus(user)
+                : { mustChangePassword: false, reason: null };
+
         const token = jwt.sign(
-            { email: user.emailid, role },
+            {
+                email: user.emailid,
+                role,
+                authProvider: "password",
+                mustChangePassword: passwordStatus.mustChangePassword
+            },
             process.env.JWT_SECRET,
             { expiresIn: "1d" }
         );
@@ -98,13 +104,15 @@ SET activestatus = 1,
     lastlogin = $1
 WHERE emailid = $2
     `,
-            [new Date().toISOString(), email]
+            [new Date().toISOString(), user.emailid]
         );
 
         res.json({
             message: "Login successful",
             token,
-            role
+            role,
+            mustChangePassword: passwordStatus.mustChangePassword,
+            passwordChangeReason: passwordStatus.reason
         });
 
     } catch (error) {
@@ -221,7 +229,12 @@ exports.googleLogin = async (req, res) => {
         }
 
         const token = jwt.sign(
-            { email: user.emailid, role },
+            {
+                email: user.emailid,
+                role,
+                authProvider: "google",
+                mustChangePassword: false
+            },
             process.env.JWT_SECRET,
             { expiresIn: "1d" }
         );
@@ -233,13 +246,15 @@ SET activestatus = 1,
     lastlogin = $1
 WHERE emailid = $2
     `,
-            [new Date().toISOString(), email]
+            [new Date().toISOString(), user.emailid]
         );
 
         res.json({
             message: "Google login successful",
             token,
-            role
+            role,
+            mustChangePassword: false,
+            passwordChangeReason: null
         });
 
     } catch (error) {
@@ -359,7 +374,12 @@ exports.googleCallback = async (req, res) => {
         /* ===== Generate JWT ===== */
 
         const token = jwt.sign(
-            { email: user.emailid, role },
+            {
+                email: user.emailid,
+                role,
+                authProvider: "google",
+                mustChangePassword: false
+            },
             process.env.JWT_SECRET,
             { expiresIn: "1d" }
         );
@@ -373,7 +393,7 @@ SET activestatus = 1,
     lastlogin = $1
 WHERE emailid = $2
     `,
-            [new Date().toISOString(), email]
+            [new Date().toISOString(), user.emailid]
         );
 
         /* ===== Redirect to frontend ===== */
