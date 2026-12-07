@@ -2,6 +2,7 @@ const db = require("../config/db");
 const bcrypt = require("bcrypt");
 const XLSX = require("xlsx");
 const ExcelJS = require("exceljs");
+const { validateNewPassword } = require("../utils/studentPasswordPolicy");
 const {
   STUDENT_IMAGE_BUCKET,
   uploadProfileImage,
@@ -80,10 +81,10 @@ exports.getStudentSubjects = async (req, res) => {
 exports.updateStudentProfile = async (req, res) => {
   try {
     const email = req.user.email;
-    const { emailid, contactnumber, state, city } = req.body;
+    const { emailid, contactnumber, state, city, password } = req.body;
 
     const studentResult = await db.query(
-      "SELECT rollnumber, profilepic FROM students WHERE emailid = $1",
+      "SELECT rollnumber, profilepic, emailid, contactnumber, state, city, password FROM students WHERE emailid = $1",
       [email]
     );
     if (!studentResult.rows.length) {
@@ -91,18 +92,44 @@ exports.updateStudentProfile = async (req, res) => {
     }
 
     const current = studentResult.rows[0];
+    let hashedPassword = null;
+    if (typeof password === "string" && password.length > 0) {
+      const validation = await validateNewPassword(password, {
+        storedPasswordHash: current.password
+      });
+      if (!validation.valid) {
+        return res.status(400).json({ message: validation.message });
+      }
+      hashedPassword = await bcrypt.hash(password, 10);
+    }
+
     const profilepic = req.file
       ? await uploadProfileImage(STUDENT_IMAGE_BUCKET, current.rollnumber, req.file)
       : current.profilepic;
 
+    const nextEmail = emailid || current.emailid;
+    const nextContact = contactnumber ?? current.contactnumber;
+    const nextState = state ?? current.state;
+    const nextCity = city ?? current.city;
+
     try {
-      await db.query(
+      if (hashedPassword) {
+        await db.query(
           `UPDATE students
-         SET emailid = $1, contactnumber = $2, state = $3, city = $4,
-             profilepic = $5
-         WHERE emailid = $6`,
-          [emailid, contactnumber, state, city, profilepic, email]
-      );
+           SET emailid = $1, contactnumber = $2, state = $3, city = $4,
+               profilepic = $5, password = $6, password_changed_at = NOW()
+           WHERE emailid = $7`,
+          [nextEmail, nextContact, nextState, nextCity, profilepic, hashedPassword, email]
+        );
+      } else {
+        await db.query(
+          `UPDATE students
+           SET emailid = $1, contactnumber = $2, state = $3, city = $4,
+               profilepic = $5
+           WHERE emailid = $6`,
+          [nextEmail, nextContact, nextState, nextCity, profilepic, email]
+        );
+      }
     } catch (error) {
       if (req.file && current.profilepic !== profilepic) {
         try {
@@ -354,7 +381,7 @@ exports.updateStudent = async (req, res) => {
     if (password) {
       const hashedPassword = await bcrypt.hash(password, 10);
       values.push(hashedPassword);
-      updateQuery += `, password = $${values.length}`;
+      updateQuery += `, password = $${values.length}, password_changed_at = NULL`;
     }
 
     if (req.file) {

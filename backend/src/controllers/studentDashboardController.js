@@ -1,5 +1,9 @@
 const db = require("../config/db");
 const bcrypt = require("bcrypt");
+const {
+  verifyPassword,
+  validateNewPassword
+} = require("../utils/studentPasswordPolicy");
 
 exports.getDashboard = async (req, res) => {
 
@@ -31,17 +35,39 @@ exports.getDashboard = async (req, res) => {
 exports.updatePassword = async (req, res) => {
   try {
     const email = req.user.email;
-    const { password } = req.body;
+    const { currentPassword, password, newPassword } = req.body || {};
+    const targetPassword = newPassword || password;
 
-    if (!password) {
-      return res.status(400).json({ message: "Password is required" });
+    if (!currentPassword || !targetPassword) {
+      return res.status(400).json({ message: "Current password and new password are required" });
     }
 
+    const { rows } = await db.query(
+      "SELECT password FROM students WHERE LOWER(emailid) = LOWER($1) LIMIT 1",
+      [email]
+    );
 
-    const hashedPassword = await bcrypt.hash(password, 10);
+    if (rows.length === 0) {
+      return res.status(404).json({ message: "Student not found" });
+    }
+
+    const isMatch = await verifyPassword(currentPassword, rows[0].password);
+    if (!isMatch) {
+      return res.status(400).json({ message: "Current password is incorrect" });
+    }
+
+    const validation = await validateNewPassword(targetPassword, {
+      currentPassword,
+      storedPasswordHash: rows[0].password
+    });
+    if (!validation.valid) {
+      return res.status(400).json({ message: validation.message });
+    }
+
+    const hashedPassword = await bcrypt.hash(targetPassword, 10);
 
     await db.query(
-        "UPDATE students SET password = $1 WHERE emailid = $2",
+        "UPDATE students SET password = $1, password_changed_at = NOW() WHERE LOWER(emailid) = LOWER($2)",
         [hashedPassword, email]
     );
 

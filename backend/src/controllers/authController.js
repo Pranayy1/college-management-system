@@ -4,7 +4,8 @@ const jwt = require("jsonwebtoken");
 const { OAuth2Client } = require("google-auth-library");
 const {
     getStudentPasswordStatus,
-    verifyPassword
+    verifyPassword,
+    validateNewPassword
 } = require("../utils/studentPasswordPolicy");
 
 const client = new OAuth2Client(
@@ -424,4 +425,133 @@ return res.redirect(`${process.env.FRONTEND_URL}/oauth-success?token=${token}&ro
 
 }
 
+};
+
+/*
+  Student-Only: Change Password (First Login / 180-Day Expiry)
+*/
+exports.changeStudentPassword = async (req, res) => {
+    try {
+        const role = String(req.user?.role || "").toLowerCase();
+        if (role !== "student") {
+            return res.status(403).json({
+                message: "Forbidden: Password policy applies to student accounts only"
+            });
+        }
+
+        const { currentPassword, newPassword, confirmPassword } = req.body || {};
+
+        if (
+            typeof currentPassword !== "string" ||
+            typeof newPassword !== "string" ||
+            typeof confirmPassword !== "string" ||
+            !currentPassword ||
+            !newPassword ||
+            !confirmPassword
+        ) {
+            return res.status(400).json({
+                message: "Current password, new password, and confirm password are required"
+            });
+        }
+
+        if (newPassword !== confirmPassword) {
+            return res.status(400).json({
+                message: "New password and confirm password do not match"
+            });
+        }
+
+        const email = req.user?.emailid || req.user?.email;
+        if (!email) {
+            return res.status(401).json({ message: "Unauthorized" });
+        }
+
+        const { rows } = await db.query(
+            "SELECT emailid, password FROM students WHERE LOWER(emailid) = LOWER($1) LIMIT 1",
+            [email]
+        );
+
+        if (rows.length === 0) {
+            return res.status(404).json({ message: "Student not found" });
+        }
+
+        const student = rows[0];
+        const isCurrentValid = await verifyPassword(currentPassword, student.password);
+        if (!isCurrentValid) {
+            return res.status(400).json({ message: "Current password is incorrect" });
+        }
+
+        const validation = await validateNewPassword(newPassword, {
+            currentPassword,
+            storedPasswordHash: student.password
+        });
+        if (!validation.valid) {
+            return res.status(400).json({ message: validation.message });
+        }
+
+        const hashedPassword = await bcrypt.hash(newPassword, 10);
+
+        await db.query(
+            `UPDATE students
+             SET password = $1,
+                 password_changed_at = NOW()
+             WHERE LOWER(emailid) = LOWER($2)`,
+            [hashedPassword, student.emailid]
+        );
+
+        const token = jwt.sign(
+            {
+                email: student.emailid,
+                role: "student",
+                authProvider: req.user?.authProvider || "password",
+                mustChangePassword: false
+            },
+            process.env.JWT_SECRET,
+            { expiresIn: "1d" }
+        );
+
+        return res.json({
+            message: "Password updated successfully",
+            token,
+            role: "student",
+            mustChangePassword: false
+        });
+    } catch (error) {
+        console.error("Change student password error:", error);
+        return res.status(500).json({ message: "Failed to update password" });
+    }
+};
+
+/*
+  Student-Only: Check Current Password Policy Status
+*/
+exports.getStudentPasswordStatus = async (req, res) => {
+    try {
+        const role = String(req.user?.role || "").toLowerCase();
+        if (role !== "student") {
+            return res.json({ mustChangePassword: false, reason: null });
+        }
+
+        if (req.user?.authProvider === "google") {
+            return res.json({ mustChangePassword: false, reason: null });
+        }
+
+        const email = req.user?.emailid || req.user?.email;
+        if (!email) {
+            return res.status(401).json({ message: "Unauthorized" });
+        }
+
+        const { rows } = await db.query(
+            "SELECT password_changed_at FROM students WHERE LOWER(emailid) = LOWER($1) LIMIT 1",
+            [email]
+        );
+
+        if (rows.length === 0) {
+            return res.status(404).json({ message: "Student not found" });
+        }
+
+        return res.json(getStudentPasswordStatus(rows[0]));
+    } catch (error) {
+        console.error("Get student password status error:", error);
+        return res.status(500).json({ message: "Failed to check password status" });
+    }
 };
