@@ -1,49 +1,69 @@
 const jwt = require("jsonwebtoken");
+const { checkStudentPasswordGate } = require("../utils/studentPasswordPolicy");
 
 const roleAuth = (allowedRoles = []) => {
 
-    return (req, res, next) => {
+    return async (req, res, next) => {
 
-        const authHeader = req.headers.authorization;
+        let decoded = req.user;
 
-        if (!authHeader || !authHeader.startsWith("Bearer ")) {
-            return res.status(401).json({
-                message: "No token provided"
-            });
-        }
+        if (!decoded) {
+            const authHeader = req.headers.authorization;
 
-        const token = authHeader.split(" ")[1];
-
-        try {
-
-            const decoded = jwt.verify(
-                token,
-                process.env.JWT_SECRET
-            );
-
-            req.user = decoded;
-            req.admin = decoded;
-
-            if (
-                allowedRoles.length > 0 &&
-                !allowedRoles.includes(decoded.role)
-            ) {
-                return res.status(403).json({
-                    message: "Forbidden: You do not have permission"
+            if (!authHeader || !authHeader.startsWith("Bearer ")) {
+                return res.status(401).json({
+                    message: "No token provided"
                 });
             }
 
-            next();
+            const token = authHeader.split(" ")[1];
 
-        } catch (error) {
+            try {
+                decoded = jwt.verify(
+                    token,
+                    process.env.JWT_SECRET
+                );
+            } catch (error) {
+                console.error("JWT Error:", error.message);
 
-            console.error("JWT Error:", error.message);
+                return res.status(401).json({
+                    message: "Invalid token"
+                });
+            }
 
-            return res.status(401).json({
-                message: "Invalid token"
-            });
-
+            req.user = decoded;
+            req.admin = decoded;
         }
+
+        if (
+            allowedRoles.length > 0 &&
+            !allowedRoles.includes(decoded.role)
+        ) {
+            return res.status(403).json({
+                message: "Forbidden: You do not have permission"
+            });
+        }
+
+        if (!req._studentPasswordGateChecked) {
+            try {
+                const gate = await checkStudentPasswordGate(decoded, req);
+                if (gate.blocked) {
+                    return res.status(403).json({
+                        message: "Password change required before accessing student resources",
+                        code: "PASSWORD_CHANGE_REQUIRED",
+                        reason: gate.reason
+                    });
+                }
+                req._studentPasswordGateChecked = true;
+            } catch (error) {
+                console.error("Student password gate error:", error);
+                return res.status(500).json({
+                    message: "Authentication check failed"
+                });
+            }
+        }
+
+        next();
 
     };
 
