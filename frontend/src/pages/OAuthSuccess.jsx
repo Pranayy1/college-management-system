@@ -19,6 +19,8 @@ const OAuthSuccess = () => {
 
             localStorage.setItem("token", token);
             localStorage.setItem("role", role);
+            localStorage.removeItem("mustChangePassword");
+            localStorage.removeItem("passwordChangeReason");
 
             // remove token from URL
             window.history.replaceState({}, document.title, "/oauth-success");
@@ -41,6 +43,8 @@ const OAuthSuccess = () => {
 
                 localStorage.setItem("token", token);
                 localStorage.setItem("role", role);
+                localStorage.removeItem("mustChangePassword");
+                localStorage.removeItem("passwordChangeReason");
 
                 redirectByRole(role);
 

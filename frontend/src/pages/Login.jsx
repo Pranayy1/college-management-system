@@ -76,9 +76,23 @@ const Login = () => {
         setLoading(true);
         try {
             const response = await api.post("/api/auth/login", { email, password });
-            const { token, role } = response.data;
+            const { token, role, mustChangePassword, passwordChangeReason } = response.data;
             localStorage.setItem("token", token);
             localStorage.setItem("role", role);
+
+            if (role === "student" && mustChangePassword) {
+                localStorage.setItem("mustChangePassword", "true");
+                localStorage.setItem(
+                    "passwordChangeReason",
+                    passwordChangeReason || "FIRST_LOGIN"
+                );
+                navigate("/student/dashboard", { replace: true });
+                return;
+            }
+
+            localStorage.removeItem("mustChangePassword");
+            localStorage.removeItem("passwordChangeReason");
+
             if (from) {
                 navigate(from.pathname + (from.search || ""), { replace: true });
                 return;
@@ -113,6 +127,8 @@ const Login = () => {
             const { token, role } = response.data;
             localStorage.setItem("token", token);
             localStorage.setItem("role", role);
+            localStorage.removeItem("mustChangePassword");
+            localStorage.removeItem("passwordChangeReason");
             if (from) {
                 navigate(from.pathname + (from.search || ""), { replace: true });
                 return;

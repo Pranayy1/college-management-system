@@ -7,6 +7,7 @@ const useLayout = ({
                        role,
                        profileEndpoint,
                        updateEvent,
+                       skipProfileFetch = false,
                    }) => {
     const navigate = useNavigate();
     const token = localStorage.getItem("token");
@@ -93,6 +94,10 @@ const useLayout = ({
             return;
         }
 
+        if (skipProfileFetch) {
+            return;
+        }
+
         try {
             const response = await api.get(profileEndpoint, {
                 headers: {
@@ -116,6 +121,7 @@ const useLayout = ({
         navigate,
         profileEndpoint,
         role,
+        skipProfileFetch,
     ]);
 
     useEffect(() => {

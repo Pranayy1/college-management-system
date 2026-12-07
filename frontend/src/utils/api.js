@@ -31,4 +31,31 @@ const api = axios.create({
     withCredentials: true,
 });
 
+api.interceptors.response.use(
+    (response) => response,
+    (error) => {
+        const status = error?.response?.status;
+        const data = error?.response?.data;
+
+        if (
+            status === 403 &&
+            data?.code === "PASSWORD_CHANGE_REQUIRED" &&
+            typeof window !== "undefined"
+        ) {
+            localStorage.setItem("mustChangePassword", "true");
+            localStorage.setItem(
+                "passwordChangeReason",
+                data.reason || "FIRST_LOGIN"
+            );
+            window.dispatchEvent(
+                new CustomEvent("student-password-change-required", {
+                    detail: { reason: data.reason || "FIRST_LOGIN" },
+                })
+            );
+        }
+
+        return Promise.reject(error);
+    }
+);
+
 export default api;

@@ -23,6 +23,8 @@ const AppLayout = ({
                        navigation,
                        updateEvent,
                        getProfile,
+                       lockContent = false,
+                       renderLockedOverlay = null,
                    }) => {
     const location = useLocation();
     const navigate = useNavigate();
@@ -47,6 +49,7 @@ const AppLayout = ({
         role,
         profileEndpoint,
         updateEvent,
+        skipProfileFetch: Boolean(lockContent),
     });
 
     const isShortcutRole = SHORTCUT_ROLES.includes(role);
@@ -289,10 +292,23 @@ const AppLayout = ({
                         ref={mainRef}
                         className="flex-1 overflow-x-hidden overflow-y-auto bg-slate-50 dark:bg-slate-950 relative scroll-smooth"
                     >
-                        <Outlet context={outletContext} />
+                        {lockContent ? (
+                            <div
+                                className="flex h-full min-h-[320px] items-center justify-center p-6 text-center text-sm font-medium text-slate-400 select-none"
+                                aria-hidden="true"
+                            >
+                                Student Portal is locked until your password is updated.
+                            </div>
+                        ) : (
+                            <Outlet context={outletContext} />
+                        )}
                     </main>
                 </div>
             </div>
+
+            {lockContent &&
+                typeof renderLockedOverlay === "function" &&
+                renderLockedOverlay({ handleLogout, refreshUser: () => {} })}
 
             {isShortcutRole && (
                 <ShortcutHelpModal

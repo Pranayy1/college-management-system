@@ -201,8 +201,10 @@ const EditStudentModal = ({ student, token, onClose }) => {
     const [preview, setPreview] = useState(resolveImageUrl(student.profilepic, "/uploads/students/default.png", api.defaults.baseURL));
     const [showPassword, setShowPassword] = useState(false);
     const [showSaveModal, setShowSaveModal] = useState(false);
+    const [error, setError] = useState("");
 
     const handleSubmit = async () => {
+        setError("");
         const formData = new FormData();
         formData.append("emailid", form.emailid);
         formData.append("rollnumber", form.rollnumber); // Critical for backend naming
@@ -217,7 +219,7 @@ const EditStudentModal = ({ student, token, onClose }) => {
             const res = await api.get("/api/student/profile", { headers: { Authorization: `Bearer ${token}` } });
             onClose(res.data);
         } catch (e) {
-            console.error(e);
+            setError(e?.response?.data?.message || "Failed to update account.");
         }
     };
 
@@ -235,6 +237,12 @@ const EditStudentModal = ({ student, token, onClose }) => {
             </div>
 
             <div className="space-y-4">
+                {error && (
+                    <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-600 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400">
+                        {error}
+                    </div>
+                )}
+
                 <StyledInput
                     label="Email Address"
                     value={form.emailid}
