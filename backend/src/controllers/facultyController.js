@@ -1,3 +1,14 @@
+/*
+ * MERGED FACULTY CONTROLLER
+ * ------------------------
+ * Reconciles facultyController.js and facultyController(1).js.
+ * Shared controller endpoints are retained once.
+ * The Excel import implementation combines the common insert workflow
+ * with the stronger validation, header normalization, date conversion,
+ * duplicate reporting, and error details from facultyController.js.
+ * The alternate file did not contain any additional unique exported endpoint.
+ */
+
 const db = require("../config/db");
 const bcrypt = require("bcrypt");
 const multer = require("multer");
@@ -401,8 +412,6 @@ exports.updateFaculty = async (req, res) => {
         });
     }
 };
-
-
 // ============================
 // Delete Faculty
 // ============================
@@ -453,20 +462,14 @@ exports.downloadFacultyTemplate = async (req, res) => {
         const sheet = workbook.addWorksheet("Faculties");
         const dropdownSheet = workbook.addWorksheet("DropdownData");
 
-        // ===============================
         // Fetch Courses (Departments)
-        // ===============================
-
         const coursesResult = await db.query(
             "SELECT course_code, course_name FROM courses"
         );
 
         const courses = coursesResult.rows;
 
-        // ===============================
         // Dropdown Static Values
-        // ===============================
-
         const genders = ["Male", "Female", "Other"];
 
         const positions = [
@@ -477,10 +480,7 @@ exports.downloadFacultyTemplate = async (req, res) => {
             "NOT ASSIGNED"
         ];
 
-        // ===============================
         // Add Dropdown Data
-        // ===============================
-
         dropdownSheet.getColumn(1).values = ["Gender", ...genders];
 
         dropdownSheet.getColumn(2).values = [
@@ -495,10 +495,7 @@ exports.downloadFacultyTemplate = async (req, res) => {
 
         dropdownSheet.state = "hidden";
 
-        // ===============================
         // Main Headers
-        // ===============================
-
         const headers = [
             "facultyid",
             "facultyname",
@@ -522,17 +519,11 @@ exports.downloadFacultyTemplate = async (req, res) => {
         });
 
         // Bold Header
-
         sheet.getRow(1).font = {
             bold: true
         };
 
-        // ===============================
-        // Add Data Validation
-        // ===============================
-
         // Gender Dropdown
-
         sheet.getColumn("J").eachCell((cell, rowNumber) => {
             if (rowNumber > 1) {
                 cell.dataValidation = {
@@ -544,7 +535,6 @@ exports.downloadFacultyTemplate = async (req, res) => {
         });
 
         // Department Dropdown
-
         const deptLastRow = courses.length + 1;
 
         sheet.getColumn("K").eachCell((cell, rowNumber) => {
@@ -558,7 +548,6 @@ exports.downloadFacultyTemplate = async (req, res) => {
         });
 
         // Position Dropdown
-
         sheet.getColumn("L").eachCell((cell, rowNumber) => {
             if (rowNumber > 1) {
                 cell.dataValidation = {
@@ -569,10 +558,7 @@ exports.downloadFacultyTemplate = async (req, res) => {
             }
         });
 
-        // ===============================
-        // Add Example Row (Optional but helpful)
-        // ===============================
-
+        // Add Example Row
         sheet.addRow([
             23011050,
             "John Doe",
@@ -589,10 +575,7 @@ exports.downloadFacultyTemplate = async (req, res) => {
             ""
         ]);
 
-        // ===============================
         // Send File
-        // ===============================
-
         res.setHeader(
             "Content-Type",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -622,160 +605,172 @@ exports.downloadFacultyTemplate = async (req, res) => {
 
 exports.importFacultiesFromExcel = async (req, res) => {
     if (!req.file) {
-        return res.status(400).json({
-            message: "No file uploaded"
-        });
+        return res.status(400).json({ message: "No file uploaded" });
     }
 
     let totalRows = 0;
     let inserted = 0;
     let duplicates = 0;
     let invalidRows = 0;
-
     const errors = [];
 
+    const normalizeHeader = (value) =>
+        String(value || "").trim().toLowerCase().replace(/[\s_-]/g, "");
+
+    const toSqlDate = (value) => {
+        if (value === null || value === undefined || value === "") return null;
+
+        if (value instanceof Date && !Number.isNaN(value.getTime())) {
+            return value.toISOString().slice(0, 10);
+        }
+
+        if (typeof value === "number" && Number.isFinite(value)) {
+            const parsed = XLSX.SSF.parse_date_code(value);
+            if (!parsed) return null;
+
+            return `${parsed.y}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}`;
+        }
+
+        const raw = String(value).trim();
+        let match = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+
+        if (match) {
+            const [, y, m, d] = match;
+            const date = new Date(Date.UTC(+y, +m - 1, +d));
+
+            if (date.getUTCFullYear() === +y &&
+                date.getUTCMonth() === +m - 1 &&
+                date.getUTCDate() === +d) {
+                return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+            }
+            return null;
+        }
+
+        match = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+
+        if (match) {
+            const [, d, m, y] = match;
+            const date = new Date(Date.UTC(+y, +m - 1, +d));
+
+            if (date.getUTCFullYear() === +y &&
+                date.getUTCMonth() === +m - 1 &&
+                date.getUTCDate() === +d) {
+                return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+            }
+        }
+
+        return null;
+    };
+
     try {
-        const workbook = XLSX.read(req.file.buffer, { type: "buffer" });
+        const workbook = XLSX.read(req.file.buffer, {
+            type: "buffer",
+            cellDates: true
+        });
+
         const sheetName = workbook.SheetNames[0];
+
+        if (!sheetName) {
+            return res.status(400).json({
+                message: "Excel file has no worksheet"
+            });
+        }
+
         const sheet = workbook.Sheets[sheetName];
 
-        const data = XLSX.utils.sheet_to_json(sheet);
+        const data = XLSX.utils.sheet_to_json(sheet, {
+            defval: "",
+            raw: true
+        });
 
         totalRows = data.length;
 
         for (let i = 0; i < data.length; i++) {
-            const row = data[i];
+            const row = {};
 
-            // ============================
-            // Extract & Normalize Fields
-            // ============================
+            for (const [key, value] of Object.entries(data[i])) {
+                row[normalizeHeader(key)] = value;
+            }
 
-            let facultyid = row.facultyid;
-            let facultyname = row.facultyname;
-            let state = row.state;
-            let city = row.city;
-            let emailid = row.emailid;
-            let contactnumber = row.contactnumber;
-            let qualification = row.qualification;
-            let experience = row.experience;
-            let birthdate = row.birthdate;
-            let gender = row.gender;
-            let courcecode = row.courcecode;
-            let position = row.position;
-            let joineddate = row.joineddate;
+            const rowNumber = i + 2;
 
-            // ============================
-            // Skip Completely Empty Rows
-            // ============================
+            if (!Object.values(row).some(
+                value => String(value ?? "").trim() !== ""
+            )) continue;
 
-            if (
-                !facultyid &&
-                !facultyname &&
-                !emailid
-            ) {
+            const facultyidRaw = String(row.facultyid ?? "").replace(/'/g, "").trim();
+            const facultyname = String(row.facultyname ?? "").trim();
+            const state = String(row.state ?? "").trim();
+            const city = String(row.city ?? "").trim();
+            const emailid = String(row.emailid ?? "").trim().toLowerCase();
+            const contactnumber = String(row.contactnumber ?? "").trim();
+            const qualification = String(row.qualification ?? "").trim();
+            const experience = String(row.experience ?? "").trim();
+            const birthdate = toSqlDate(row.birthdate);
+            const gender = String(row.gender ?? "").trim();
+
+            const courcecode = String(row.courcecode ?? "").trim() || "NOT ASSIGNED";
+            const position = String(row.position ?? "").trim() || "NOT ASSIGNED";
+            const joineddate = toSqlDate(row.joineddate) || new Date().toISOString().slice(0, 10);
+
+            const missing = [];
+
+            if (!facultyidRaw) missing.push("facultyid");
+            if (!facultyname) missing.push("facultyname");
+            if (!state) missing.push("state");
+            if (!city) missing.push("city");
+            if (!emailid) missing.push("emailid");
+            if (!contactnumber) missing.push("contactnumber");
+            if (!qualification) missing.push("qualification");
+            if (!experience) missing.push("experience");
+            if (!birthdate) missing.push("valid birthdate");
+            if (!gender) missing.push("gender");
+
+            if (missing.length) {
+                invalidRows++;
+                errors.push({
+                    row: rowNumber,
+                    facultyid: facultyidRaw || null,
+                    reason: `Missing or invalid: ${missing.join(", ")}`
+                });
                 continue;
             }
 
-            // ============================
-            // Clean Faculty ID
-            // ============================
-
-            if (!facultyid) {
+            if (!/^\d+$/.test(facultyidRaw) ||
+                !Number.isSafeInteger(Number(facultyidRaw))) {
                 invalidRows++;
-
                 errors.push({
-                    row: i + 2,
-                    reason: "Missing Faculty ID"
+                    row: rowNumber,
+                    facultyid: facultyidRaw,
+                    reason: "Faculty ID must be a valid integer"
                 });
-
                 continue;
             }
 
-            facultyid = String(facultyid)
-                .replace(/'/g, "")
-                .trim();
-
-            if (isNaN(facultyid)) {
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailid)) {
                 invalidRows++;
-
                 errors.push({
-                    row: i + 2,
-                    reason: "Invalid Faculty ID format"
+                    row: rowNumber,
+                    facultyid: facultyidRaw,
+                    reason: "Invalid email address"
                 });
-
-                continue;
-            }
-
-            facultyid = parseInt(facultyid);
-
-            // ============================
-            // Trim Other Fields
-            // ============================
-
-            facultyname = facultyname ? String(facultyname).trim() : "";
-            state = state ? String(state).trim() : "";
-            city = city ? String(city).trim() : "";
-            emailid = emailid ? String(emailid).trim() : "";
-            contactnumber = contactnumber ? String(contactnumber).trim() : "";
-            qualification = qualification ? String(qualification).trim() : "";
-            experience = experience ? String(experience).trim() : "";
-            birthdate = birthdate ? String(birthdate).trim() : "";
-            gender = gender ? String(gender).trim() : "";
-            courcecode = courcecode ? String(courcecode).trim() : "";
-            position = position ? String(position).trim() : "NOT ASSIGNED";
-            joineddate = joineddate ? String(joineddate).trim() : null;
-
-            // ============================
-            // Validate Required Fields
-            // ============================
-
-            if (
-                !facultyname ||
-                !state ||
-                !city ||
-                !emailid ||
-                !contactnumber ||
-                !qualification ||
-                !experience ||
-                !birthdate ||
-                !gender ||
-                !courcecode
-            ) {
-                invalidRows++;
-
-                errors.push({
-                    row: i + 2,
-                    reason: "Missing required fields"
-                });
-
                 continue;
             }
 
             try {
-                // ============================
-                // Default Password = DOB
-                // ============================
-
-                const hashedPassword = await bcrypt.hash(
-                    birthdate,
-                    10
-                );
-
-                // ============================
-                // Insert Into Database
-                // ============================
+                const hashedPassword = await bcrypt.hash(birthdate, 10);
 
                 await db.query(
                     `INSERT INTO faculties
-                     (facultyid, facultyname, state, city, emailid,
-                      contactnumber, qualification, experience,
-                      birthdate, gender, profilepic, courcecode,
-                      semoryear, subject, position,
-                      joineddate, password, activestatus)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
-                             $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+                    (facultyid, facultyname, state, city, emailid,
+                     contactnumber, qualification, experience,
+                     birthdate, gender, profilepic, courcecode,
+                     semoryear, subject, position,
+                     joineddate, password, activestatus)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+                            $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
                     [
-                        facultyid,
+                        Number(facultyidRaw),
                         facultyname,
                         state,
                         city,
@@ -790,7 +785,7 @@ exports.importFacultiesFromExcel = async (req, res) => {
                         0,
                         "NOT ASSIGNED",
                         position,
-                        joineddate || new Date().toISOString(),
+                        joineddate,
                         hashedPassword,
                         0
                     ]
@@ -799,26 +794,27 @@ exports.importFacultiesFromExcel = async (req, res) => {
                 inserted++;
 
             } catch (error) {
+                console.error(`Faculty import failed at Excel row ${rowNumber}:`, error);
+
                 if (error.code === "23505") {
                     duplicates++;
-
                     errors.push({
-                        row: i + 2,
-                        reason: "Duplicate faculty ID or Email"
+                        row: rowNumber,
+                        facultyid: facultyidRaw,
+                        reason: error.detail || "Duplicate faculty ID or email"
                     });
-
                 } else {
                     invalidRows++;
-
                     errors.push({
-                        row: i + 2,
-                        reason: "Database error"
+                        row: rowNumber,
+                        facultyid: facultyidRaw,
+                        reason: error.message || "Database insert failed"
                     });
                 }
             }
         }
 
-        res.json({
+        return res.json({
             totalRows,
             inserted,
             duplicates,
@@ -827,15 +823,14 @@ exports.importFacultiesFromExcel = async (req, res) => {
         });
 
     } catch (error) {
-        console.error(error);
+        console.error("Faculty Excel import failed:", error);
 
-        res.status(500).json({
-            message: "Import failed"
+        return res.status(500).json({
+            message: "Import failed",
+            error: error.message
         });
     }
 };
-
-
 // ==============================
 // GET FACULTY SELF PROFILE
 // ==============================
@@ -1128,8 +1123,6 @@ exports.updateFacultyProfile = async (req, res) => {
         });
     }
 };
-
-
 // ==============================
 // CHANGE PASSWORD
 // ==============================
@@ -1312,8 +1305,6 @@ exports.changeFacultyEmail = async (req, res) => {
 // ============================
 
 exports.uploadProfile = profileUpload;
-
-
 // ==============================
 // GET FACULTY ASSIGNED SUBJECTS
 // ==============================
@@ -1329,21 +1320,21 @@ exports.getAssignedSubjects = async (req, res) => {
             });
         }
 
-                const result = await db.query(
-                        `SELECT
-                                a.subjectcode,
+        const result = await db.query(
+            `SELECT
+                a.subjectcode,
                 s.subjectname,
                 s.theorymarks,
                 s.practicalmarks,
-                                a.courcecode,
-                                a.semoryear
+                a.courcecode,
+                a.semoryear
              FROM faculties f
-                         INNER JOIN faculty_subject_assignments a
-                             ON a.faculty_sr_no = f.sr_no
-                         LEFT JOIN subject s
-                             ON a.subjectcode = s.subjectcode
-                         WHERE f.emailid = $1
-                         ORDER BY a.courcecode, a.semoryear, a.subjectcode`,
+             INNER JOIN faculty_subject_assignments a
+                ON a.faculty_sr_no = f.sr_no
+             LEFT JOIN subject s
+                ON a.subjectcode = s.subjectcode
+             WHERE f.emailid = $1
+             ORDER BY a.courcecode, a.semoryear, a.subjectcode`,
             [email]
         );
 
